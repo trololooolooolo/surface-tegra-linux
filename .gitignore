@@ -1,0 +1,43 @@
+# Duże binaria i artefakty — nigdy do repo
+*.iso
+*.img
+*.img.xz
+*.zip
+*.tar
+*.tar.gz
+*.tar.xz
+*.gz
+*.xz
+*.bin
+*.dtb
+*.efi
+*.jpg
+*.jpeg
+*.png
+
+# Rozpakowane obrazy / rootfs / buildy (surfacert/build to rozpakowany rootfs RPi;
+# surface2-linux/build to NASZE skrypty pipeline'u i są śledzone)
+surfacert/build/
+isobuild/
+sdcard/
+rootfs/
+out/
+
+# Klony cudzych projektów (referencja, nie wendorujemy)
+resources/fusee/
+resources/uboot/
+resources/kernel/
+resources/surface2-revival/
+resources/surface-2-arch-linux/
+resources/boot-chain/
+tegra30_debrick/
+openrt-*/
+
+# Lokalna konfiguracja z prawdziwymi danymi (gdyby powstała)
+*.env
+config.local
+secrets*
+
+# Śmieci
+*.log
+.DS_Store
