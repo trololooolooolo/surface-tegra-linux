@@ -1,6 +1,6 @@
-# /etc/chromium.d/surface2 — Surface 2 (Tegra 4), Chromium 156 z Debiana trixie-security.
-# - Chromium >= ~M120 wymaga OpenGL ES 3.0; GPU Tegra 4 to klasa ES 2.0, więc akceleracji GPU nie ma: renderowanie programowe.
-# - Piaskownica procesu GPU przerywa proces (SIGABRT) na tym systemie (glibc 2.43 / kernel 7.4) — wyłączona;
-#   piaskownica rendererów (strony WWW) pozostaje włączona.
-# - Magazyn haseł "basic": bez okna pęku kluczy GNOME przy starcie.
+# /etc/chromium.d/surface2 — Surface 2 (Tegra 4), Chromium 156 from Debian trixie-security.
+# - Chromium >= ~M120 requires OpenGL ES 3.0; the Tegra 4 GPU is ES 2.0 class, so there is no GPU acceleration: software rendering.
+# - The GPU-process sandbox aborts the process (SIGABRT) on this system (glibc 2.43 / kernel 7.4) — disabled;
+#   the renderer (web page) sandbox stays enabled.
+# - Password store "basic": no GNOME keyring prompt at startup.
 export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --disable-gpu --disable-gpu-sandbox --password-store=basic --no-first-run --touch-events=enabled --enable-features=OverlayScrollbar"

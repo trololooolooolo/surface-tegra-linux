@@ -1,85 +1,85 @@
-# Procesor fragmentów Tegra 4 (T114) — ustalenia z pomiarów na Surface 2
+# Tegra 4 (T114) fragment processor — findings from measurements on the Surface 2
 
-Wszystko poniżej zmierzone 2026-12-23 na tablecie narzędziem `tools/assembler` / `tools/glsltest`
-z zestawu grate (`exp/run.sh`, `exp/dump.sh`, pliki `exp/*.txt`), `alu_buffer_size = 1`,
-stare UAPI (`GRATE_FORCE_OLD_UAPI=1`). Dokumentacja ISA: `downloads/grate/grate/docs/`.
+Everything below was measured 2026-12-23 on the tablet with the `tools/assembler` / `tools/glsltest` tools
+from the grate set (`exp/run.sh`, `exp/dump.sh`, the `exp/*.txt` files), `alu_buffer_size = 1`,
+old UAPI (`GRATE_FORCE_OLD_UAPI=1`). ISA documentation: `downloads/grate/grate/docs/`.
 
-## Rejestry
+## Registers
 
-- **Na piksel istnieje 12 rejestrów**: wiersz `r0..r3` oraz „globalne" `g0..g7` (indeksy 16..23).
-  Każdy to jedna wartość fp20 albo dwie fx10 (`.l`/`.h`) — połówki działają także w `g`.
-  Wartości przeżywają dowolną liczbę instrukcji EXEC (testy e2b, g2, t6).
-- **`r4..r15` NIE są na piksel** przy `alu_buffer_size = 1` — zawierają dane innych pikseli
-  (testy w2, t4). Nie używać. `r4` = w fragmentu, tylko dla `sfu: rcp r4`.
-- `alu_buffer_size > 1` (kompilator NVIDII ustawia 2..4 i używa `r4..r15` z rotacją wierszy):
-  na T114 z otwartym stosem nic poprawnego się nie rysuje, także dla kodu NVIDII (test c2.frag).
-  Nierozwiązane — brak śladów sterownika NVIDII dla T114.
-- MFU (`sfu`, `ipl`) i TEX działają wyłącznie na `r0..r3`. `sfu` na `r5` daje śmieci (z2).
+- **There are 12 registers per pixel**: the `r0..r3` row and the "global" `g0..g7` (indices 16..23).
+  Each is one fp20 value or two fx10 (`.l`/`.h`) — the halves work in `g` too.
+  Values survive any number of EXEC instructions (tests e2b, g2, t6).
+- **`r4..r15` are NOT per pixel** at `alu_buffer_size = 1` — they hold other pixels' data
+  (tests w2, t4). Do not use them. `r4` = the fragment's w, only for `sfu: rcp r4`.
+- `alu_buffer_size > 1` (NVIDIA's compiler sets 2..4 and uses `r4..r15` with row rotation):
+  on the T114 with the open stack nothing correct gets drawn, including NVIDIA's own code (test c2.frag).
+  Unresolved — there are no traces of an NVIDIA driver for the T114.
+- MFU (`sfu`, `ipl`) and TEX work only on `r0..r3`. `sfu` on `r5` gives garbage (z2).
 
-## Pakiety ALU (4 sloty)
+## ALU packets (4 slots)
 
-- Zapis do rejestru (wiersz i globalny) jest **widoczny dopiero dla pakietu o 2 dalej** w tym
-  samym EXEC albo od następnego EXEC (t1, t2, t3, t8, g3). Pakiet bezpośrednio następny i sloty
-  tego samego pakietu czytają starą wartość (t7).
-- **Zatrzaski `alu0..alu3`**: slot *i* pakietu *k+1* może czytać `alu_i` = wynik slotu *i* pakietu
-  *k* (h2, l2). Odczyt `alu_j` innego slotu działa tylko, gdy slot *j* w bieżącym pakiecie jest
-  NOP (l3). Odczyt zatrzasku innego slotu **w tym samym pakiecie jest zawodny** (l1, l4).
-- Cel `lp` = wynik tylko do zatrzasku (bez rejestru).
-- Akumulacja: `(other)` na ALU1 i ALU2 dodaje ich wyniki do ALU0 → iloczyn skalarny 3 składników
-  w jednym pakiecie (w4, h5). ALU3 `(other)` trafia tylko do ALU2 — nie łańcuchuje się (v5).
-  `(this)` dodaje wynik poprzedniego slotu, bez kumulacji (x6).
-- Najwyżej 3 pakiety na EXEC (asembler nie przyjmuje więcej; szerszego formatu T114 nie badano).
-- Kod warunku `(gt)` itd. daje 0/1; `-#1`, `* 2`, `.l/.h` działają jak w dokumentacji.
+- A write to a register (row and global) is **visible only to the packet 2 further on** in the
+  same EXEC or from the next EXEC (t1, t2, t3, t8, g3). The immediately following packet and the slots
+  of the same packet read the old value (t7).
+- **The `alu0..alu3` latches**: slot *i* of packet *k+1* can read `alu_i` = the result of slot *i* of packet
+  *k* (h2, l2). Reading `alu_j` of another slot works only when slot *j* in the current packet is
+  a NOP (l3). Reading another slot's latch **within the same packet is unreliable** (l1, l4).
+- The `lp` target = a result to the latch only (no register).
+- Accumulation: `(other)` on ALU1 and ALU2 adds their results to ALU0 → a 3-component dot product
+  in one packet (w4, h5). ALU3 `(other)` goes only to ALU2 — it does not chain (v5).
+  `(this)` adds the previous slot's result, without accumulation (x6).
+- At most 3 packets per EXEC (the assembler does not accept more; the T114's wider format was not investigated).
+- A condition code `(gt)` etc. yields 0/1; `-#1`, `* 2`, `.l/.h` work as in the documentation.
 
-## MFU / interpolacja
+## MFU / interpolation
 
-- Wagi barycentryczne trzeba ustawiać w **każdym** EXEC, który pobiera varying
-  (`sfu: rcp r4`, `mul0: bar, sfu, bar0`, `mul1: bar, sfu, bar1`) — ponowne pobranie w drugim
-  EXEC działa (e1); samo `ipl` bez ustawienia wag daje złe `r0`,`r1` (x5).
-- `ipl` zapisuje składową *k* wiersza TRAM do `r_k`; do 3 instrukcji MFU na EXEC.
-- `sfu` (frc, rcp, rsq…) działa w miejscu na `r0..r3`, wynik dostępny dla ALU tego samego EXEC (z1).
+- The barycentric weights have to be set in **every** EXEC that fetches a varying
+  (`sfu: rcp r4`, `mul0: bar, sfu, bar0`, `mul1: bar, sfu, bar1`) — re-fetching in a second
+  EXEC works (e1); `ipl` alone without setting the weights gives wrong `r0`, `r1` (x5).
+- `ipl` writes component *k* of the TRAM row into `r_k`; up to 3 MFU instructions per EXEC.
+- `sfu` (frc, rcp, rsq…) works in place on `r0..r3`, the result available to the ALU of the same EXEC (z1).
 
-## Kolejność w wyniku
+## Order in the result
 
 `store rt1, r2, r3`: `r2.l`=R, `r2.h`=G, `r3.l`=B, `r3.h`=A (fx10).
 
-## Kompilator NVIDII jako wzorzec
+## NVIDIA's compiler as a reference
 
-`downloads/l4t-r17/` (publiczny pakiet L4T R17.1 dla Tegra 4) → `libcgdrv.so` + `libnvos.so`
-na tablecie w `~/src/l4t-libs`. `LD_LIBRARY_PATH=~/src/l4t-libs ~/src/grate-tests/build/tools/cgc -F plik.frag`
-pokazuje kod, jaki generuje NVIDIA (format Tegra 2/3; `unknown0` = alu_buffer_size,
-`unknown1` = liczba EXEC). Używany wyłącznie jako czarna skrzynka do podglądu wyników.
+`downloads/l4t-r17/` (the public L4T R17.1 package for the Tegra 4) → `libcgdrv.so` + `libnvos.so`
+on the tablet in `~/src/l4t-libs`. `LD_LIBRARY_PATH=~/src/l4t-libs ~/src/grate-tests/build/tools/cgc -F file.frag`
+shows the code NVIDIA generates (Tegra 2/3 format; `unknown0` = alu_buffer_size,
+`unknown1` = EXEC count). Used purely as a black box for inspecting results.
 
-## Uzupełnienia z etapu 3 (2026-12-23)
+## Additions from stage 3 (2026-12-23)
 
-- **Odczyt render targetu:** słowo PSEQ `1<<23 | rt<<16 | zestaw<<1` (rt 1 = pierwszy bufor koloru; zestaw 0 → r0,r1; 1 → r2,r3) wczytuje bieżący piksel jako 4× fx10 w tym samym układzie co `store` (dla BGRA: r0.l=B, r0.h=G, r1.l=R, r1.h=A). Wartość jest widoczna już w pakiecie 0 tego EXEC. Test: `exp/p1.txt`, `exp/p2.txt` (tło 0,3 + stałe → 0xCB987F66).
-- **Tekstury:** wynik TEX to prawdziwe RGBA (r.l=R, r.h=G, r+1.l=B, r+1.h=A), jeśli pamięć BGRA opisać formatem 0xe (BGRA8888). Wiersze: POT → wyrównanie do 16 B, NPOT → do 64 B (2×2 RGBA działa z pitch 16, nie z 8/32/64; 3×3…200×200 działają tylko z 64).
-- **Głębia:** bufor Z16 z pitch wyrównanym do 256 B jest adresowany przez sprzęt inaczej niż liniowo — czyszczenie 2D samego prostokąta okna zostawia nieczyszczone bloki 8 px co 24 px (okno 300×300). Czyszczenie pełnej szerokości pitch i wysokości wyrównanej do 16 usuwa problem.
-- **Perspektywa:** `sfu: rcp r4` + `mul0/mul1` w każdym EXEC z pobraniem varyingów daje interpolację poprawną perspektywicznie (test `t4` „perspective uv/texture", w=1…2).
-- **Rysowanie:** `DRAW_PRIMITIVES` przyjmuje najwyżej 4096 indeksów; dłuższe siatki = kilka par `DRAW_PARAMS`/`DRAW_PRIMITIVES` w jednym zadaniu (paski z zakładką 2, krok parzysty).
-- **Translator wierzchołków:** 32 rejestry tymczasowe, instrukcja adresuje jedną stałą i jeden atrybut; pozycja musi być w eksporcie 0.
+- **Reading the render target:** the PSEQ word `1<<23 | rt<<16 | set<<1` (rt 1 = the first color buffer; set 0 → r0,r1; 1 → r2,r3) reads the current pixel as 4× fx10 in the same layout as `store` (for BGRA: r0.l=B, r0.h=G, r1.l=R, r1.h=A). The value is already visible in packet 0 of that EXEC. Test: `exp/p1.txt`, `exp/p2.txt` (background 0.3 + constants → 0xCB987F66).
+- **Textures:** the TEX result is true RGBA (r.l=R, r.h=G, r+1.l=B, r+1.h=A) if the BGRA memory is described with format 0xe (BGRA8888). Rows: POT → alignment to 16 B, NPOT → to 64 B (2×2 RGBA works with pitch 16, not with 8/32/64; 3×3…200×200 work only with 64).
+- **Depth:** a Z16 buffer with a pitch aligned to 256 B is addressed by the hardware differently than linearly — a 2D clear of the window rectangle alone leaves unscrubbed 8 px blocks every 24 px (a 300×300 window). Clearing the full pitch width and a height aligned to 16 removes the problem.
+- **Perspective:** `sfu: rcp r4` + `mul0/mul1` in every EXEC that fetches varyings gives perspective-correct interpolation (test `t4` "perspective uv/texture", w=1…2).
+- **Drawing:** `DRAW_PRIMITIVES` accepts at most 4096 indices; longer meshes = several `DRAW_PARAMS`/`DRAW_PRIMITIVES` pairs in one job (strips with an overlap of 2, an even step).
+- **Vertex translator:** 32 temporary registers, an instruction addresses one constant and one attribute; the position must be in export 0.
 
-## Uzupełnienia z etapu 4 (2026-12-23, przeglądarka)
+## Additions from stage 4 (2026-12-23, browser)
 
-- **Stałe w pakiecie ALU:** slot ALU3 można zamienić na trzy stałe fp20 (`imm0..imm2`, rejestry źródłowe 28..30; bity 4..23, 24..43, 44..63 dwóch słów slotu, słowa bez zamiany kolejności). Działa na T114, także `imm × imm` i w kilku pakietach jednego EXEC (`exp/i1.txt` → 0xFFBF407F, `exp/i2.txt` → 0xDF6040FF).
-- **Rejestrów uniformów jest dokładnie 32** (0x820..0x83f, źródła 32..63). Przesunięcie numeracji poza 32 psuje wyniki (t4: 41/43 przy bazie 28, 24/43 przy 32), bez zawieszeń.
-- **Długość programu:** słowo harmonogramu ALU na T114 ma 8-bitowe pola liczby pakietów (bity 8..15) i adresu (16..23) obok starych pól 2+6 bitów. Program z 74 pakietami działa (t4 „blur loop, 16 lookups"). **Na jeden EXEC działa do 7 pakietów**; 8 daje błędny obraz (t4 z limitem 8: 1 błąd w jedynym programie z 8 pakietami).
-- **Szablon:** osobny bufor S8 jako render target 2. `STENCIL_FRONT1/BACK1` (0x400/0x401: maska wartości bity 0..7, funkcja 8..10), `STENCIL_PARAMS` 0x402 (TEST bit 5, WRITE_EARLY bit 6, |0x8), `FRONT2/BACK2` 0xe28/0xe29 (wartość odniesienia od bitu 17, operacje fail/zfail/zpass, maska zapisu bity 9..16). Tryb „późny" z libgrate (0x40f=0x60, `DW store stencil`) na T114 niczego nie zapisuje — używany jest tylko wczesny, więc `discard` nie cofa zapisu szablonu.
-- **Pozycja fragmentu:** rejestry źródłowe 72/73 = 8192 + x, 8192 + y (liczby całkowite); y liczone **od górnego wiersza** celu, tak samo w oknie i w FBO.
-- **Kolejkowanie:** jednostki 3D nie wolno programować, gdy rysuje. Kilka rysowań w jednym zadaniu bez oczekiwania zatrzymuje kanał w środku stanu następnego rysowania (`cdma_timeout`, rejestr 0x753 albo 0xe44) i jednostka zostaje zablokowana do restartu tabletu. Poprawnie: po każdym `DRAW_PRIMITIVES` inkrement syncpointu z warunkiem OP_DONE, a przed następnym rysowaniem polecenie host1x `WAIT_SYNCPT_BASE` (klasa 1, rejestr 9: syncpoint, baza z `DRM_TEGRA_GET_SYNCPT_BASE`, przesunięcie = liczba dotychczasowych inkrementów zadania). Jądro ładuje bazę wartością syncpointu na początku każdego zadania.
-- GATHER w host1x: pole długości 14 bitów (≤ 16383 słów) — zadanie jest zamykane przy 16000 słowach.
-- dma-buf: `lseek(fd, 0, SEEK_CUR)` zwraca EINVAL; rozmiar tylko przez `SEEK_END`.
-- **Zatrzask po zapisie do połówki:** gdy slot zapisuje wynik tylko do połówki rejestru (`g0.l*` / `g0.*h`), zatrzask `aluN` trzeba w następnym pakiecie czytać jako fx10 z **tą samą** połówką (`alu0.l`, `alu1.h`); odczyt jako fp20 albo drugiej połówki daje 0 (`exp/L1.txt` → 0xFFBF0000, `exp/L2.txt` → 0xFFBF407F, `exp/L3.txt` → 0xFFBF0000). Dwa sloty jednego pakietu mogą pisać dwie połówki tego samego rejestru, także wyniki warunków 0/1 (`exp/c1..c4.txt`).
+- **Constants in an ALU packet:** the ALU3 slot can be turned into three fp20 constants (`imm0..imm2`, source registers 28..30; bits 4..23, 24..43, 44..63 of the slot's two words, words without swapping order). It works on the T114, including `imm × imm` and across several packets of one EXEC (`exp/i1.txt` → 0xFFBF407F, `exp/i2.txt` → 0xDF6040FF).
+- **There are exactly 32 uniform registers** (0x820..0x83f, sources 32..63). Shifting the numbering beyond 32 breaks results (t4: 41/43 with base 28, 24/43 with 32), without hangs.
+- **Program length:** the T114 ALU schedule word has 8-bit fields for packet count (bits 8..15) and address (16..23) alongside the old 2+6-bit fields. A program with 74 packets works (t4 "blur loop, 16 lookups"). **Per EXEC up to 7 packets work**; 8 gives a wrong image (t4 with a limit of 8: 1 error in the single program with 8 packets).
+- **Stencil:** a separate S8 buffer as render target 2. `STENCIL_FRONT1/BACK1` (0x400/0x401: value mask bits 0..7, function 8..10), `STENCIL_PARAMS` 0x402 (TEST bit 5, WRITE_EARLY bit 6, |0x8), `FRONT2/BACK2` 0xe28/0xe29 (reference value from bit 17, fail/zfail/zpass operations, write mask bits 9..16). The "late" mode from libgrate (0x40f=0x60, `DW store stencil`) writes nothing on the T114 — only the early one is used, so `discard` does not undo the stencil write.
+- **Fragment position:** source registers 72/73 = 8192 + x, 8192 + y (integers); y counted **from the top row** of the target, the same in a window and in an FBO.
+- **Queuing:** the 3D unit must not be programmed while it is drawing. Several draws in one job without waiting halts the channel in the middle of the next draw's state (`cdma_timeout`, register 0x753 or 0xe44) and the unit stays blocked until the tablet is restarted. Correctly: after each `DRAW_PRIMITIVES` a syncpoint increment with an OP_DONE condition, and before the next draw a host1x `WAIT_SYNCPT_BASE` command (class 1, register 9: syncpoint, base from `DRM_TEGRA_GET_SYNCPT_BASE`, offset = the number of the job's increments so far). The kernel loads the base with the syncpoint value at the start of every job.
+- GATHER in host1x: a 14-bit length field (≤ 16383 words) — the job is closed at 16000 words.
+- dma-buf: `lseek(fd, 0, SEEK_CUR)` returns EINVAL; size only via `SEEK_END`.
+- **Latch after a write to a half:** when a slot writes a result only to a register half (`g0.l*` / `g0.*h`), the `aluN` latch must be read in the next packet as fx10 with **the same** half (`alu0.l`, `alu1.h`); reading it as fp20 or the other half gives 0 (`exp/L1.txt` → 0xFFBF0000, `exp/L2.txt` → 0xFFBF407F, `exp/L3.txt` → 0xFFBF0000). Two slots of one packet can write two halves of the same register, including 0/1 condition results (`exp/c1..c4.txt`).
 
-## Uzupełnienia z etapu 5 (2026-12-23, kompilator fragmentów dla przeglądarki)
+## Additions from stage 5 (2026-12-23, fragment compiler for the browser)
 
-- **Zapis rejestru a pusty pakiet:** wartość zapisana do rejestru w pakiecie `p` jest czytelna od `p+2`. Zostawienie jednego pustego pakietu (same NOP) jest dużo tańsze niż nowy EXEC — kompilator próbuje więc także pakietu „o jeden za końcem". Przycinanie do zaokrąglonych rogów WebKit: 25 → 13 EXEC.
-- **Kolor wyjściowy w połówkach:** składowa koloru, która tylko czeka na pozostałe, może od razu trafić do połówki rejestru (fx10, z nasyceniem) — cztery składowe zajmują 2 rejestry zamiast 4, bez zmiany wyniku (i tak jest przycinana i skracana przy zapisie do r2/r3). Dzięki temu mieszczą się 4-kolorowe gradienty Skia z mieszaniem.
-- **`1/sqrt(x)`:** `RCP(SQRT(x))` to jedna funkcja `RSQ` (jeden EXEC zamiast dwóch).
-- **Sprzęt nie ma pętli ani skoków**, więc: (1) pętle o stałej liczbie obrotów rozwija NIR (`max_unroll_iterations = 1000`, bo limit kosztu przejścia to `iteracje × ciało ≤ limit × 26`); (2) pętle i warunki zależne od uniformu (`u_roundedRectNumber`) są kompilowane **osobno dla każdej wartości uniformu** (`finalize_nir` + `set_inlinable_constants`, najwyżej 12 wariantów na shader). Analiza Mesy `nir_find_inlinable_uniforms` nie znała `load_ubo_vec4` (ścieżka NIR→TGSI) — dopisane w `src/compiler/nir/nir_inline_uniforms.c` (jedyny plik łatki poza katalogiem sterownika; `sync.sh` kopiuje go razem ze sterownikiem).
-- **Wyrażenia z samych uniformów liczy CPU:** wszystko, co zależy tylko od stałych i uniformów (sumy, iloczyny, `1/promień`, porównania), kompilator wyjmuje z programu pikseli do tablicy `info.exprs`; sterownik wylicza ją przy ładowaniu uniformów (`grate_fp_eval_exprs`) i wpisuje wyniki do rejestrów uniformów albo stałych w pakietach. Zwalnia to rejestry (bez tego przycinanie zaokrąglone nie mieściło się w 12) i pakiety. Wyłącznik diagnostyczny: `GRATE_NO_FOLD=1`.
-- **Diagnostyka:** `GRATE_MAX_EXECS=n` pomija rysowania programami dłuższymi niż `n` EXEC (sprawdzenie, czy stronę ogranicza wypełnianie); `GRATE_NO_FX10_OUT=1` wyłącza połówki dla koloru.
-- **Wyścig w Mesie:** tablice `u_index_init()`/`u_unfilled_init()` wypełniają się przy pierwszym użyciu bez blokady; dwa wątki rysujące WebKit trafiały na pustą tablicę (SIGSEGV pod adresem 0 w `primconvert_init_draw`). Sterownik wypełnia je przy tworzeniu ekranu.
-- **Nierozwiązane:** błędy kontrolera pamięci `idxsrd: read @0x0284… EMEM address decode error` (odczyt indeksów/wierzchołków spod adresu poniżej RAM) pojawiają się seriami przy przewijaniu w WebKit i w glmark `jellyfish`; bez widocznych skutków i bez zawieszeń.
-- **Bufory (CMA):** `CmaFree` w `/proc/meminfo` nie mówi, ile zajmuje GPU — jądro wypełnia obszar CMA przenaszalną pamięcią i zwalnia ją na żądanie; patrzeć na `cma_alloc_fail` w `/proc/vmstat`. Bufor wolnych buforów w `drm/tegra_bo_cache.c`: najwyżej 24 MB, klasy co 1/8 od 256 KiB, duże bufory nie leżą 60 s, po błędzie `GEM_CREATE` czyszczenie i druga próba.
-- **Wideo w WebKit (tryb GPU):** zielony pas z prawej (64 px dopełnienia wiersza z dekodera) to nie sterownik, tylko `libgstgl` na GLES 2 — poprawiona kopia w `/opt/grate/lib`, patrz `build/gst-gl/`. Sterownik musi dalej zgłaszać `GL_EXT_unpack_subimage`.
+- **A register write vs an empty packet:** a value written to a register in packet `p` is readable from `p+2`. Leaving one empty packet (all NOPs) is much cheaper than a new EXEC — so the compiler also tries the packet "one past the end." Clipping WebKit's rounded corners: 25 → 13 EXEC.
+- **Output color in halves:** a color component that is only waiting for the others can go straight into a register half (fx10, with saturation) — four components take 2 registers instead of 4, without changing the result (it is clamped and shortened anyway when written to r2/r3). This lets 4-color Skia gradients with blending fit.
+- **`1/sqrt(x)`:** `RCP(SQRT(x))` is a single `RSQ` function (one EXEC instead of two).
+- **The hardware has no loops or jumps**, so: (1) loops with a constant iteration count are unrolled by NIR (`max_unroll_iterations = 1000`, because the traversal cost limit is `iterations × body ≤ limit × 26`); (2) loops and conditions dependent on a uniform (`u_roundedRectNumber`) are compiled **separately for each uniform value** (`finalize_nir` + `set_inlinable_constants`, at most 12 variants per shader). Mesa's `nir_find_inlinable_uniforms` analysis did not know `load_ubo_vec4` (the NIR→TGSI path) — added in `src/compiler/nir/nir_inline_uniforms.c` (the only patch file outside the driver directory; `sync.sh` copies it together with the driver).
+- **Expressions of only uniforms are computed by the CPU:** everything that depends only on constants and uniforms (sums, products, `1/radius`, comparisons) the compiler lifts out of the pixel program into the `info.exprs` array; the driver computes it when loading uniforms (`grate_fp_eval_exprs`) and writes the results into uniform registers or into packet constants. This frees registers (without it, rounded clipping did not fit in 12) and packets. Diagnostic off switch: `GRATE_NO_FOLD=1`.
+- **Diagnostics:** `GRATE_MAX_EXECS=n` skips draws with programs longer than `n` EXEC (a check of whether a page is fill-limited); `GRATE_NO_FX10_OUT=1` disables color halves.
+- **A race in Mesa:** the `u_index_init()`/`u_unfilled_init()` tables fill on first use without a lock; two WebKit drawing threads hit an empty table (SIGSEGV at address 0 in `primconvert_init_draw`). The driver fills them at screen creation.
+- **Unresolved:** memory controller errors `idxsrd: read @0x0284… EMEM address decode error` (reading indices/vertices from an address below RAM) appear in bursts while scrolling in WebKit and in glmark `jellyfish`; without visible effects and without hangs.
+- **Buffers (CMA):** `CmaFree` in `/proc/meminfo` does not say how much the GPU uses — the kernel fills the CMA area with movable memory and frees it on demand; look at `cma_alloc_fail` in `/proc/vmstat`. The free-buffer cache in `drm/tegra_bo_cache.c`: at most 24 MB, size classes by 1/8 from 256 KiB, large buffers do not linger 60 s, after a `GEM_CREATE` error a flush and a second try.
+- **Video in WebKit (GPU mode):** the green stripe on the right (64 px of row padding from the decoder) is not the driver but `libgstgl` on GLES 2 — a fixed copy in `/opt/grate/lib`, see `build/gst-gl/`. The driver must keep reporting `GL_EXT_unpack_subimage`.

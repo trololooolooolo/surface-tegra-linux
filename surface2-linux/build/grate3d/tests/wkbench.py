@@ -1,6 +1,6 @@
 #!/usr/bin/python3
-# wkbench: przewija strone w WebKitGTK (GTK 3) przez 8 s i podaje liczbe klatek/s (requestAnimationFrame).
-# Uzycie: wkbench.py URL [szer wys];  porownanie: WEBKIT_DISABLE_COMPOSITING_MODE=1 (CPU) / =0 (GL).
+# wkbench: scrolls a page in WebKitGTK (GTK 3) for 8 s and reports frames per second (requestAnimationFrame).
+# Usage: wkbench.py URL [w h];  comparison: WEBKIT_DISABLE_COMPOSITING_MODE=1 (CPU) / =0 (GL).
 import gi, sys
 gi.require_version('Gtk', '3.0'); gi.require_version('WebKit2', '4.1')
 from gi.repository import Gtk, WebKit2, GLib
@@ -21,7 +21,7 @@ def poll():
     v.evaluate_javascript("String(window.__r)", -1, None, None, None, show); return False
 started = [False]
 def start():
-    # ciezkie strony (reklamy, sledzenie) potrafia nie zglosic konca ladowania: start najpozniej po 30 s
+    # heavy pages (ads, tracking) can fail to report end of load: start after 30 s at the latest
     if not started[0]:
         started[0] = True
         GLib.timeout_add(4000, lambda: v.evaluate_javascript(JS, -1, None, None, None, None) and False)

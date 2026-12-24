@@ -30,7 +30,7 @@ for i in ids:
 time.sleep(1)' "$SOCK" ) &
 	exec mpv --vid=no --vo=x11 --fs=no --force-window=yes --geometry=1400x500 --osc=yes --input-ipc-server="$SOCK" \
 		--script-opts=ytdl_hook-ytdl_path=/usr/local/bin/yt-dlp,osc-visibility=always,osc-scalewindowed=2.5,osc-scalefullscreen=2.5 \
-		--ytdl-format="$AFMT/best" --title='Muzyka: ${media-title}' \
+		--ytdl-format="$AFMT/best" --title='Music: ${media-title}' \
 		--osd-level=3 --osd-font-size=40 --osd-msg3='${media-title}\n${time-pos} / ${duration}    (${playlist-pos-1}/${playlist-count})' \
 		"https://www.youtube.com/watch?v=$id"
 }
@@ -50,14 +50,14 @@ CSSEOF
 zenity() { XDG_CONFIG_HOME="$CSS" command zenity "$@"; }
 Q="$*"
 while :; do
-	[ -n "$Q" ] || Q=$(zenity --entry --title="${AUDIO:+Muzyka z }YouTube" --width=1200 --text="${AUDIO:+Muzyka: }Szukaj na YouTube albo wklej link:") || exit 0
+	[ -n "$Q" ] || Q=$(zenity --entry --title="${AUDIO:+Music from }YouTube" --width=1200 --text="${AUDIO:+Music: }Search on YouTube or paste a link:") || exit 0
 	[ -n "$Q" ] || exit 0
 	case "$Q" in http*://*) [ -n "$AUDIO" ] && play_audio "$Q"; play "$Q";; esac
 	# the on-screen keyboard is not needed for picking from the list
 	dbus-send --type=method_call --dest=org.onboard.Onboard /org/onboard/Onboard/Keyboard org.onboard.Onboard.Keyboard.Hide 2>/dev/null
 	L=$( (yt-dlp --flat-playlist --print "%(id)s" --print "%(duration_string)s" --print "%(channel)s" --print "%(title)s" "ytsearch15:$Q" 2>/dev/null) |
-		zenity --list --title="${AUDIO:+Muzyka: }YouTube: $Q" --width=1800 --height=980 --text="Wybierz film (Anuluj = nowe wyszukiwanie)" \
-			--column=id --column="Czas" --column="Kanał" --column="Tytuł" --hide-column=1 --print-column=1 ) || { Q=; continue; }
+		zenity --list --title="${AUDIO:+Music: }YouTube: $Q" --width=1800 --height=980 --text="Pick a video (Cancel = new search)" \
+			--column=id --column="Time" --column="Channel" --column="Title" --hide-column=1 --print-column=1 ) || { Q=; continue; }
 	[ -n "$L" ] && [ -n "$AUDIO" ] && play_audio "v=${L%%|*}"
 	[ -n "$L" ] && play "https://www.youtube.com/watch?v=${L%%|*}"
 	Q=

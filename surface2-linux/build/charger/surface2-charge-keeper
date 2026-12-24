@@ -44,7 +44,7 @@ warn() {	# tell whoever is at the screen
 	[ -n "$u" ] || return
 	id=$(id -u "$u")
 	runuser -u "$u" -- env DISPLAY=:0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$id/bus \
-		notify-send -u critical -i battery-caution "Tablet działa z baterii" "$1" 2>/dev/null
+		notify-send -u critical -i battery-caution "Tablet running on battery" "$1" 2>/dev/null
 }
 bat() { echo "$(cat $BAT/status 2>/dev/null) $(cat $BAT/capacity 2>/dev/null)% $(( $(cat $BAT/current_now 2>/dev/null || echo 0) / 1000 ))mA $(( $(cat $BAT/voltage_now 2>/dev/null || echo 0) / 1000 ))mV t=$(cat $BAT/temp 2>/dev/null) ac=$(cat $AC/online 2>/dev/null)"; }
 say() {
@@ -77,7 +77,7 @@ while sleep 60; do
 		if [ $drain -ge 3 ] && [ $((drain - warned)) -ge 30 -o $warned = 0 ]; then
 			warned=$drain
 			say "DRAIN on AC for $drain min: $(regs) | $(bat)"
-			warn "Zasilacz jest wykrywany, ale prąd z niego nie dociera ($(cat $BAT/capacity) %). Wyjmij i włóż ponownie wtyczkę ładowarki."
+			warn "The adapter is detected but no current is coming from it ($(cat $BAT/capacity) %). Unplug and re-insert the charger plug."
 		fi
 	else
 		[ $drain -ge 3 ] && say "drain over after $drain min: $(regs) | $(bat)"

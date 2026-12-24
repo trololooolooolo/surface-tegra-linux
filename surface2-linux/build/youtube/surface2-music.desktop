@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=Muzyka (YouTube)
-Comment=Szukaj i słuchaj muzyki z YouTube (sam dźwięk, kolejne utwory lecą same)
+Name=Music (YouTube)
+Comment=Search and listen to music from YouTube (audio only, tracks autoplay)
 Exec=surface2-youtube --audio
 Icon=audio-headphones
 Categories=AudioNetwork;

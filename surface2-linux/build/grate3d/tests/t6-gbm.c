@@ -1,5 +1,5 @@
-/* t6-gbm: czy sterownik daje kontekst GLES2 na platformie GBM (tak jak proces WebKit)
- * i czy FBO + glReadPixels oraz eksport dmabuf dzialaja bez okna.
+/* t6-gbm: whether the driver gives a GLES2 context on the GBM platform (like the WebKit process)
+ * and whether FBO + glReadPixels and dmabuf export work without a window.
  * gcc t6-gbm.c -o t6 -lEGL -lGLESv2 -lgbm */
 #include <stdio.h>
 #include <stdlib.h>

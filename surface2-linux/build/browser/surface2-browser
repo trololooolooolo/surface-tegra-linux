@@ -1,13 +1,13 @@
 #!/usr/bin/python3
-# surface2-browser: przegladarka dotykowa dla Surface 2 na WebKitGTK 4.1 (GTK 3).
+# surface2-browser: a touch browser for the Surface 2 on WebKitGTK 4.1 (GTK 3).
 #
-# Dlaczego osobna przegladarka: uklad graficzny Tegra 4 obsluguje OpenGL ES 2.0. Chromium i
-# aplikacje GTK 4 (Epiphany) wymagaja ES 3.0 i na tym tablecie rysuja wylacznie procesorem.
-# WebKitGTK 4.1 przyjmuje ES 2.0, wiec ze sterownikiem grate (/opt/grate) sklada i rysuje strony
-# na GPU - przewijanie jest 1,5-4x szybsze niz w trybie programowym.
+# Why a separate browser: the Tegra 4 graphics supports OpenGL ES 2.0. Chromium and
+# GTK 4 apps (Epiphany) require ES 3.0 and on this tablet render purely on the CPU.
+# WebKitGTK 4.1 accepts ES 2.0, so with the grate driver (/opt/grate) it composes and draws pages
+# on the GPU - scrolling is 1.5-4x faster than in software mode.
 #
-# Uzycie: surface2-browser [--software] [URL...]
-#   --software   rysowanie procesorem (gdyby sterownik 3D sprawial klopoty)
+# Usage: surface2-browser [--software] [URL...]
+#   --software   render on the CPU (in case the 3D driver causes trouble)
 import json, os, re, socket, subprocess, sys
 
 GRATE = '/opt/grate/lib/arm-linux-gnueabihf'
@@ -265,7 +265,7 @@ class YtEmbed:
         # load they take the cores the decoder needs (60-100 dropped frames in the first 20 s
         # of film otherwise).  At most 12 s after the film itself is ready.
         self.send('set_property', 'pause', True)
-        self.send('show-text', 'Wczytywanie filmu…', 60000)
+        self.send('show-text', 'Loading video…', 60000)
         self.calm = False
         self.loaded_at = None
         self.asked_at = GLib.get_monotonic_time()
@@ -387,7 +387,7 @@ class YtEmbed:
 
 class Browser(Gtk.ApplicationWindow):
     def __init__(self, app):
-        super().__init__(application=app, title='Przeglądarka')
+        super().__init__(application=app, title='Browser')
         self.set_default_size(1500, 950)
         self.set_icon_name('web-browser')
         self.zoom = 1.0
@@ -455,23 +455,23 @@ class Browser(Gtk.ApplicationWindow):
             self.bar.pack_start(b, False, False, 0)
             return b
 
-        self.back = button('go-previous-symbolic', 'Wstecz', lambda b: self.view().go_back())
-        self.forward = button('go-next-symbolic', 'Dalej', lambda b: self.view().go_forward())
-        self.reload = button('view-refresh-symbolic', 'Odśwież / zatrzymaj', self.on_reload)
-        button('go-home-symbolic', 'Strona startowa', lambda b: self.view().load_uri(HOME_URL))
+        self.back = button('go-previous-symbolic', 'Back', lambda b: self.view().go_back())
+        self.forward = button('go-next-symbolic', 'Forward', lambda b: self.view().go_forward())
+        self.reload = button('view-refresh-symbolic', 'Reload / stop', self.on_reload)
+        button('go-home-symbolic', 'Home page', lambda b: self.view().load_uri(HOME_URL))
 
-        self.entry = Gtk.Entry(placeholder_text='Adres lub szukane słowa')
+        self.entry = Gtk.Entry(placeholder_text='Address or search terms')
         self.entry.set_input_purpose(Gtk.InputPurpose.URL)
         self.entry.connect('activate', self.on_entry)
         self.entry.connect('focus-in-event', self.on_entry_focus)
         self.entry.connect('button-release-event', self.on_entry_tap)
         self.bar.pack_start(self.entry, True, True, 0)
 
-        button('input-keyboard-symbolic', 'Klawiatura ekranowa', lambda b: keyboard('ToggleVisible'))
-        button('zoom-out-symbolic', 'Pomniejsz', lambda b: self.set_zoom(self.zoom / 1.1))
-        button('zoom-in-symbolic', 'Powiększ', lambda b: self.set_zoom(self.zoom * 1.1))
-        self.shield = button('security-high-symbolic', 'Blokowanie reklam', self.on_shield)
-        button('tab-new-symbolic', 'Nowa karta', lambda b: self.new_tab(HOME_URL))
+        button('input-keyboard-symbolic', 'On-screen keyboard', lambda b: keyboard('ToggleVisible'))
+        button('zoom-out-symbolic', 'Zoom out', lambda b: self.set_zoom(self.zoom / 1.1))
+        button('zoom-in-symbolic', 'Zoom in', lambda b: self.set_zoom(self.zoom * 1.1))
+        self.shield = button('security-high-symbolic', 'Ad blocking', self.on_shield)
+        button('tab-new-symbolic', 'New tab', lambda b: self.new_tab(HOME_URL))
 
         self.tabs = Gtk.Notebook(scrollable=True, show_border=False)
         self.tabs.connect('switch-page', self.on_switch)
@@ -480,7 +480,7 @@ class Browser(Gtk.ApplicationWindow):
         self.status = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
         self.status.get_style_context().add_class('s2status')
         box.pack_start(self.status, False, False, 0)
-        self.note('Rysowanie: ' + ('układ graficzny (GPU)' if MODE == 'GPU' else 'procesor'))
+        self.note('Rendering: ' + ('graphics (GPU)' if MODE == 'GPU' else 'CPU'))
         self.load_filter()
 
     # ---- ad blocking
@@ -525,7 +525,7 @@ class Browser(Gtk.ApplicationWindow):
             self.content.add_filter(self.filter)
         self.shield.set_image(Gtk.Image.new_from_icon_name(
             'security-high-symbolic' if self.adblock else 'security-low-symbolic', Gtk.IconSize.LARGE_TOOLBAR))
-        self.shield.set_tooltip_text('Blokowanie reklam: ' + ('włączone' if self.adblock else 'wyłączone'))
+        self.shield.set_tooltip_text('Ad blocking: ' + ('on' if self.adblock else 'off'))
 
     def on_shield(self, button):
         self.adblock = not self.adblock
@@ -537,7 +537,7 @@ class Browser(Gtk.ApplicationWindow):
         except OSError:
             pass
         self.apply_filter()
-        self.note('Blokowanie reklam ' + ('włączone' if self.adblock else 'wyłączone'))
+        self.note('Ad blocking ' + ('on' if self.adblock else 'off'))
         if self.view():
             self.view().reload()
 
@@ -553,7 +553,7 @@ class Browser(Gtk.ApplicationWindow):
         view.set_settings(self.settings)
         view.set_zoom_level(self.zoom)
 
-        label = Gtk.Label(label='Nowa karta', width_chars=18, max_width_chars=18,
+        label = Gtk.Label(label='New tab', width_chars=18, max_width_chars=18,
                           ellipsize=Pango.EllipsizeMode.END, xalign=0)
         close = Gtk.Button.new_from_icon_name('window-close-symbolic', Gtk.IconSize.MENU)
         close.set_relief(Gtk.ReliefStyle.NONE)
@@ -565,7 +565,7 @@ class Browser(Gtk.ApplicationWindow):
         head.pack_start(close, False, False, 0)
         head.show_all()
 
-        view.connect('notify::title', lambda v, p: label.set_text(v.get_title() or 'Nowa karta'))
+        view.connect('notify::title', lambda v, p: label.set_text(v.get_title() or 'New tab'))
         view.connect('notify::uri', lambda v, p: self.sync(v))
         view.connect('notify::uri', self.on_uri)
         view.connect('notify::estimated-load-progress', lambda v, p: self.sync(v))
@@ -618,7 +618,7 @@ class Browser(Gtk.ApplicationWindow):
         self.reload.get_image().set_from_icon_name(
             'process-stop-symbolic' if loading else 'view-refresh-symbolic', Gtk.IconSize.LARGE_TOOLBAR)
         self.entry.set_progress_fraction(view.get_estimated_load_progress() if loading else 0)
-        self.set_title((view.get_title() or 'Przeglądarka') + ' — Przeglądarka')
+        self.set_title((view.get_title() or 'Browser') + ' — Browser')
 
     # ---- toolbar
     def on_reload(self, button):
@@ -650,7 +650,7 @@ class Browser(Gtk.ApplicationWindow):
             open(ZOOM_FILE, 'w').write('%.3f' % self.zoom)
         except OSError:
             pass
-        self.note('Powiększenie %d%%' % round(self.zoom * 100))
+        self.note('Zoom %d%%' % round(self.zoom * 100))
 
     def set_chrome(self, visible):
         self.bar.set_visible(visible)
@@ -668,7 +668,7 @@ class Browser(Gtk.ApplicationWindow):
 
     def on_failed(self, view, event, uri, error):
         if not error.matches(WebKit2.NetworkError.quark(), WebKit2.NetworkError.CANCELLED):
-            self.note('Nie udało się wczytać: ' + error.message)
+            self.note('Failed to load: ' + error.message)
         return False
 
     def on_crash(self, view, reason):
@@ -678,11 +678,11 @@ class Browser(Gtk.ApplicationWindow):
         now = GLib.get_monotonic_time()
         if now - getattr(view, 's2_last_crash', -10**12) > 60 * 1000000:
             view.s2_last_crash = now
-            self.note('Proces strony zakończył działanie — wczytuję ponownie.')
+            self.note('Page process terminated — reloading.')
             GLib.timeout_add(500, lambda: view.reload() and False)
             return
-        self.note('Proces strony znów zakończył działanie — odśwież kartę. '
-                  'Jeśli to się powtarza, uruchom: surface2-browser --software')
+        self.note('Page process terminated again — reload the tab. '
+                  'If this keeps happening, run: surface2-browser --software')
 
     # ---- YouTube videos go to the native player
     def youtube_id(self, uri):
@@ -697,7 +697,7 @@ class Browser(Gtk.ApplicationWindow):
         self.player_id = vid
         self.player = subprocess.Popen([YT_PLAYER, 'https://www.youtube.com/watch?v=' + vid],
                                        stdin=subprocess.DEVNULL, start_new_session=True)
-        self.note('Film otwiera się w odtwarzaczu — to potrwa kilka sekund')
+        self.note('Video is opening in the player — this takes a few seconds')
 
     def on_uri(self, view, param):
         # youtube.com is a single-page application: picking a video changes the address without a navigation
@@ -750,18 +750,18 @@ class Browser(Gtk.ApplicationWindow):
         folder = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) or GLib.get_home_dir()
 
         def destination(d, name):
-            base, ext = os.path.splitext(os.path.basename(name) or 'plik')
+            base, ext = os.path.splitext(os.path.basename(name) or 'file')
             path, n = os.path.join(folder, base + ext), 1
             while os.path.exists(path):
                 path = os.path.join(folder, '%s (%d)%s' % (base, n, ext))
                 n += 1
             d.set_destination(GLib.filename_to_uri(path, None))
-            self.note('Pobieranie: ' + path)
+            self.note('Downloading: ' + path)
             return True
 
         download.connect('decide-destination', destination)
-        download.connect('finished', lambda d: self.note('Pobrano: ' + GLib.filename_from_uri(d.get_destination())[0]))
-        download.connect('failed', lambda d, e: self.note('Pobieranie nieudane: ' + e.message))
+        download.connect('finished', lambda d: self.note('Downloaded: ' + GLib.filename_from_uri(d.get_destination())[0]))
+        download.connect('failed', lambda d, e: self.note('Download failed: ' + e.message))
 
 
 class App(Gtk.Application):

@@ -1,37 +1,37 @@
-# Surface 2 — metoda boot (Tegra 4 / T114)
+# Surface 2 — boot method (Tegra 4 / T114)
 
-Źródła potwierdzające: oficjalna dokumentacja U-Boot (`docs.u-boot.org/en/latest/board/microsoft/surface-2.html`) oraz fusee-tools (`codeberg.org/libre-tegra/fusee-tools`). Patrz [resources/REFERENCES.md](resources/REFERENCES.md).
+Confirming sources: the official U-Boot documentation (`docs.u-boot.org/en/latest/board/microsoft/surface-2.html`) and fusee-tools (`codeberg.org/libre-tegra/fusee-tools`). See [resources/REFERENCES.md](resources/REFERENCES.md).
 
-## Dwie możliwe ścieżki
+## Two possible paths
 
-### A) Coldboot do RAM (domyślna, nieinwazyjna) — ZALECANA na start
-U-Boot ładowany do RAM przez RCM/Fusée przy każdym starcie. **Nie dotyka eMMC, Windows RT zostaje nietknięty.** Dokładny analog tego, co działa na Surface RT. To jest ścieżka tego pakietu.
+### A) Coldboot into RAM (default, non-invasive) — RECOMMENDED to start
+U-Boot loaded into RAM via RCM/Fusée on every boot. **It does not touch the eMMC, Windows RT stays untouched.** An exact analog of what works on the Surface RT. This is the path of this package.
 
-### B) UEFI + „Yahallo" (trwała)
-Boot przez firmware UEFI Surface 2 z wyłączonym Secure Boot (metoda „Yahallo"), następnie kernel z EFI-stub, łańcuch przez pliki boot Windows → loader open-rt → kernel. Trwałe, ale inwazyjne i trudniejsze. Do rozważenia później. (Surface 2 fabrycznie ma Secure Boot = ON i nie uruchomi niepodpisanego loadera, dopóki nie zostanie wyłączony.)
+### B) UEFI + "Yahallo" (persistent)
+Boot via the Surface 2 UEFI firmware with Secure Boot disabled (the "Yahallo" method), then an EFI-stub kernel, chained through the Windows boot files → the open-rt loader → the kernel. Persistent, but invasive and harder. To be considered later. (The Surface 2 ships with Secure Boot = ON and will not run an unsigned loader until it is disabled.)
 
 ---
 
-## Ścieżka A — krok po kroku
+## Path A — step by step
 
-### 1. Wejście w tryb RCM/APX
-Z **pełnego wyłączenia**: przytrzymaj **Power + Volume-UP**. Host PC powinien wykryć urządzenie **APX** o PID **`0955:7335`**.
+### 1. Entering RCM/APX mode
+From a **full power-off**: hold **Power + Volume-UP**. The host PC should detect an **APX** device with PID **`0955:7335`**.
 
-> Uwaga: na Surface 2 to **Volume-UP** (na Surface RT było Volume-DOWN). Volume-DOWN na Surface 2 służy do wejścia w bootmenu U-Boota już PO załadowaniu.
+> Note: on the Surface 2 it is **Volume-UP** (on the Surface RT it was Volume-DOWN). Volume-DOWN on the Surface 2 is used to enter the U-Boot bootmenu AFTER loading.
 
-### 2. Sprawdzenie bezpieczeństwa (OBOWIĄZKOWE)
+### 2. Safety check (MANDATORY)
 ```
-lsusb -d 0955:7335   # MUSI pokazać urządzenie APX (Tegra114 = Surface 2)
-lsusb -d 0955:7130   # MUSI być PUSTE (to Surface RT / tegra30 — zły payload!)
+lsusb -d 0955:7335   # MUST show the APX device (Tegra114 = Surface 2)
+lsusb -d 0955:7130   # MUST be EMPTY (that is a Surface RT / tegra30 — wrong payload!)
 ```
-Jeśli widać `7130` albo nie widać `7335` → **NIE kontynuuj**. `boot-surface2.sh` robi ten check automatycznie i odmawia startu.
+If you see `7130`, or you do not see `7335` → **do NOT continue**. `boot-surface2.sh` performs this check automatically and refuses to start.
 
-### 3. Odpalenie (z katalogu fusee-tools)
-Jedną komendą:
+### 3. Launch (from the fusee-tools directory)
+With a single command:
 ```
 ./run_bootloader.sh -s T114 -t ./bct/surface-2.bct
 ```
-To wykonuje dwa etapy (zawartość `run_bootloader.sh`):
+This performs two stages (the contents of `run_bootloader.sh`):
 ```
 ./fusee-launcher-new/fusee-launcher.py ./payloads/out/T114/patch_irom.bin
 sleep 1
@@ -40,20 +40,20 @@ sleep 1
     --configfile ./utils/flash.cfg \
     --bl u-boot-dtb-tegra.bin --go
 ```
-- `-s T114` → wybiera nvflash v3.08.1700 i payload z `payloads/out/T114/`.
-- `-t ./bct/surface-2.bct` → BCT Surface 2 (obecny w repo, 8192 B).
-- `-b` (opcjonalny) → ścieżka bootloadera; domyślnie `u-boot-dtb-tegra.bin` w bieżącym katalogu.
+- `-s T114` → selects nvflash v3.08.1700 and the payload from `payloads/out/T114/`.
+- `-t ./bct/surface-2.bct` → the Surface 2 BCT (present in the repo, 8192 B).
+- `-b` (optional) → path to the bootloader; defaults to `u-boot-dtb-tegra.bin` in the current directory.
 
-Końcowy komunikat nvflash w stylu „bootloader failed / download failed" jest **normalny** (U-Boot przejął), analogicznie jak na RT.
+The final nvflash message along the lines of "bootloader failed / download failed" is **normal** (U-Boot took over), just as on the RT.
 
 ### 4. U-Boot → Linux
-U-Boot szuka `extlinux.conf`:
-1. najpierw na **microSD**,
-2. potem na **eMMC**.
+U-Boot looks for `extlinux.conf`:
+1. first on **microSD**,
+2. then on **eMMC**.
 
-Przytrzymanie **Volume-DOWN** podczas ładowania → **bootmenu** U-Boota: montowanie microSD/eMMC jako mass storage (USB), fastboot, poweroff, konsola U-Boot.
+Holding **Volume-DOWN** during loading → the U-Boot **bootmenu**: mounting microSD/eMMC as mass storage (USB), fastboot, poweroff, U-Boot console.
 
-Przykładowy `extlinux/extlinux.conf` (na partycji boot microSD):
+Example `extlinux/extlinux.conf` (on the microSD boot partition):
 ```
 default surface2
 label surface2
@@ -61,11 +61,11 @@ label surface2
     fdt /tegra114-microsoft-surface-2.dtb
     append root=/dev/mmcblk1p2 rw rootwait console=tty0
 ```
-(Nazwy/ścieżki do dopasowania do faktycznego layoutu karty i wersji kernela — kernel, moduły i DTB MUSZĄ pochodzić z tej samej wersji/buildu.)
+(Names/paths to be matched to the actual card layout and kernel version — kernel, modules and DTB MUST come from the same version/build.)
 
 ---
 
-## Gdzie to uruchamiać (topologia)
-Surface 2 podłączasz kablem USB do **laptopa** (`ubuntu@192.0.2.10`, tak jak RT). fusee-tools muszą być **na laptopie**, bo to on jest hostem USB rozmawiającym z APX. `boot-surface2.sh` (na tej VM) łączy się po SSH z laptopem, robi check PID i odpala `run_bootloader.sh` w rozłożonym na laptopie katalogu fusee-tools.
+## Where to run this (topology)
+You connect the Surface 2 with a USB cable to the **laptop** (`ubuntu@192.0.2.10`, just like the RT). fusee-tools must be **on the laptop**, because it is the USB host talking to APX. `boot-surface2.sh` (on this VM) connects over SSH to the laptop, runs the PID check and launches `run_bootloader.sh` in the fusee-tools directory deployed on the laptop.
 
-Deployment (jednorazowo, po zbudowaniu binarek): skopiować cały `resources/fusee/fusee-tools/` na laptop (np. do `~/fusee-tools-s2/`) wraz z `u-boot-dtb-tegra.bin`. Szczegóły w [STATUS.md](STATUS.md).
+Deployment (one-time, after building the binaries): copy the entire `resources/fusee/fusee-tools/` to the laptop (e.g. to `~/fusee-tools-s2/`) together with `u-boot-dtb-tegra.bin`. Details in [STATUS.md](STATUS.md).

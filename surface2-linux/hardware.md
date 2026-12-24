@@ -1,23 +1,23 @@
-# Surface 2 — sprzęt
+# Surface 2 — hardware
 
-## SoC i podstawy
-- **SoC:** NVIDIA Tegra 4 (**T114**, `nvidia,tegra114`), ARM Cortex-A15 quad-core (ARMv7, 32-bit) + rdzeń oszczędny (4+1).
+## SoC and basics
+- **SoC:** NVIDIA Tegra 4 (**T114**, `nvidia,tegra114`), ARM Cortex-A15 quad-core (ARMv7, 32-bit) + low-power core (4+1).
 - **RAM:** 2 GB.
-- **Ekran:** 10.6", 1920×1080 (ClearType Full HD).
-- **Pamięć wewnętrzna:** eMMC 32 GB lub 64 GB (wariant zależny od modelu — do potwierdzenia na egzemplarzu).
-- **System fabryczny:** Windows RT 8.1 (ARM32), bootloader zablokowany, Secure Boot = ON.
-- **DTB (Linux):** `tegra114-microsoft-surface-2.dtb` — potwierdzone `model = "Microsoft Surface 2"`, `compatible = "microsoft,surface-2","nvidia,tegra114"`.
+- **Display:** 10.6", 1920×1080 (ClearType Full HD).
+- **Internal storage:** eMMC 32 GB or 64 GB (variant depends on the model — to be confirmed on the unit).
+- **Factory OS:** Windows RT 8.1 (ARM32), locked bootloader, Secure Boot = ON.
+- **DTB (Linux):** `tegra114-microsoft-surface-2.dtb` — confirmed `model = "Microsoft Surface 2"`, `compatible = "microsoft,surface-2","nvidia,tegra114"`.
 
-## Identyfikacja USB w trybie APX
-- **Surface 2 (Tegra114):** `0955:7335` ← TO jest cel payloadu T114.
-- Surface RT (Tegra30): `0955:7130` ← inne urządzenie, NIE mylić.
+## USB identification in APX mode
+- **Surface 2 (Tegra114):** `0955:7335` ← THIS is the target of the T114 payload.
+- Surface RT (Tegra30): `0955:7130` ← a different device, do NOT confuse them.
 
-Weryfikacja: `lsusb -d 0955:7335` (musi być) oraz `lsusb -d 0955:7130` (musi być puste).
+Verification: `lsusb -d 0955:7335` (must be present) and `lsusb -d 0955:7130` (must be empty).
 
-## Wejście w tryb RCM/APX
-**Power + Volume-UP** z pełnego wyłączenia. (Na Surface RT było Volume-DOWN — tu odwrotnie.)
+## Entering RCM/APX mode
+**Power + Volume-UP** from a full power-off. (On the Surface RT it was Volume-DOWN — here it is the opposite.)
 
-## Różnice łańcucha boot vs Surface RT
+## Boot-chain differences vs Surface RT
 | element | Surface RT | Surface 2 |
 |---|---|---|
 | SoC | tegra30 | tegra114 (T114) |
@@ -28,11 +28,11 @@ Weryfikacja: `lsusb -d 0955:7335` (musi być) oraz `lsusb -d 0955:7130` (musi by
 | BCT | surface-rt.bct | **surface-2.bct** |
 | DTB | tegra30-microsoft-surface-rt | **tegra114-microsoft-surface-2** |
 
-## Peryferia (do weryfikacji na sprzęcie pod Linuksem)
-- **WiFi:** Surface 2 używa układu Marvell (rodzina 88W8797/88W8897, `mwifiex`/SDIO) — do potwierdzenia, jaki dokładnie i czy ten sam fix co na RT (regulator/GPIO) ma zastosowanie. Firmware = zamknięte bloby Marvella z `linux-firmware`.
-- **Type Cover:** na tym egzemplarzu Type Cover był testowany pod świeżym Windows RT 8.1 i **nie działał** — uznany za uszkodzony sprzętowo (nie problem sterownika). Patrz notatka projektowa `typecover-hardware-faulty`.
-- **Dotyk / GPU (grate):** GPU Tegra 4 obsługiwane eksperymentalnie przez sterownik `grate`; stan do weryfikacji na docelowym kernelu.
-- **Bateria / ładowanie / czujniki:** do zmapowania z DTB i testów.
+## Peripherals (to be verified on the hardware under Linux)
+- **WiFi:** the Surface 2 uses a Marvell chip (88W8797/88W8897 family, `mwifiex`/SDIO) — to be confirmed exactly which one and whether the same fix as on the RT (regulator/GPIO) applies. Firmware = Marvell's closed blobs from `linux-firmware`.
+- **Type Cover:** on this unit the Type Cover was tested under a fresh Windows RT 8.1 and **did not work** — judged to be hardware-faulty (not a driver problem). See the project note `typecover-hardware-faulty`.
+- **Touch / GPU (grate):** the Tegra 4 GPU is supported experimentally by the `grate` driver; status to be verified on the target kernel.
+- **Battery / charging / sensors:** to be mapped from the DTB and from testing.
 
-## Stan kernela (ważne ograniczenie)
-W przeciwieństwie do Surface RT (kernel 7.0.1), dla Surface 2 **najświeższy znany jako bootujący to ~5.17** (open-rt / Arch ARM). Dostępny też stary, dobrze działający **3.4** (bootfiles z zImage). To realne ograniczenie projektu — nowszych kerneli dla tegra114-surface-2 trzeba szukać/portować.
+## Kernel state (an important limitation)
+Unlike the Surface RT (kernel 7.0.1), for the Surface 2 **the latest known to boot is ~5.17** (open-rt / Arch ARM). An old, well-working **3.4** is also available (bootfiles with zImage). This is a real project limitation — newer kernels for tegra114-surface-2 have to be found/ported.

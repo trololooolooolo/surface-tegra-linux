@@ -7,20 +7,20 @@ ln -sf /proc/self/fd /dev/fd
 echo 0 > /sys/class/graphics/fb0/blank 2>/dev/null
 exec </dev/tty1 >/dev/tty1 2>&1
 printf '\033[9;0]'; clear
-echo "=== Surface 2 - tryb naprawczy (@BUILD_DATE@) - nic nie jest kasowane ==="
-hold() { echo; echo "$*"; echo "Przytrzymaj Power, aby wylaczyc."; exec setsid bash -c 'exec bash </dev/tty1 >/dev/tty1 2>&1'; }
+echo "=== Surface 2 - recovery mode (@BUILD_DATE@) - nothing is erased ==="
+hold() { echo; echo "$*"; echo "Hold Power to power off."; exec setsid bash -c 'exec bash </dev/tty1 >/dev/tty1 2>&1'; }
 sleep 2
 T=/mnt/target
-[ -b /dev/mmcblk0p2 ] || hold "[BLAD] brak /dev/mmcblk0p2"
+[ -b /dev/mmcblk0p2 ] || hold "[ERROR] no /dev/mmcblk0p2"
 e2fsck -p /dev/mmcblk0p2 2>&1 | tail -2
-mount -t ext4 /dev/mmcblk0p2 $T || hold "[BLAD] nie moge zamontowac /dev/mmcblk0p2"
-[ -f $T/etc/os-release ] || hold "[BLAD] na eMMC nie ma zainstalowanego systemu"
-echo "[+] System na eMMC: $(sed -n 's/^PRETTY_NAME=//p' $T/etc/os-release)   zajete: $(df -m $T | awk 'NR==2{print $3}') MB"
+mount -t ext4 /dev/mmcblk0p2 $T || hold "[ERROR] cannot mount /dev/mmcblk0p2"
+[ -f $T/etc/os-release ] || hold "[ERROR] no system installed on the eMMC"
+echo "[+] System on the eMMC: $(sed -n 's/^PRETTY_NAME=//p' $T/etc/os-release)   used: $(df -m $T | awk 'NR==2{print $3}') MB"
 
 PREV=0
 if [ -s $T/var/log/surface2-bootdiag.txt ]; then
     PREV=1
-    echo "----- diagnostyka z poprzedniego startu (zrob zdjecie) -----"
+    echo "----- diagnostics from the previous boot (take a photo) -----"
     cat $T/var/log/surface2-bootdiag.txt
     echo "-----------------------------------------------------------"
 fi
@@ -33,7 +33,7 @@ cp /rescue/surface2-bootdiag $T/usr/local/bin/surface2-bootdiag; chmod 755 $T/us
 cp /rescue/surface2-bootdiag.service $T/etc/systemd/system/surface2-bootdiag.service
 mkdir -p $T/etc/systemd/system/sysinit.target.wants
 ln -sf ../surface2-bootdiag.service $T/etc/systemd/system/sysinit.target.wants/surface2-bootdiag.service
-echo "[+] trwale logi + diagnostyka na ekranie: wlaczone"
+echo "[+] persistent logs + on-screen diagnostics: enabled"
 # 3. optional WiFi
 if [ -f /rescue/wifi.txt ]; then
     SSID=$(tr -d '\r' < /rescue/wifi.txt | sed -n 's/^SSID=//p' | head -1)
@@ -47,15 +47,15 @@ if [ -f /rescue/wifi.txt ]; then
         echo "[+] WiFi: $SSID"
     fi
 else
-    echo "[ ] WiFi: brak danych - bez zmian"
+    echo "[ ] WiFi: no data - no changes"
 fi
 # 4. extra patches shipped with this initrd
 for p in /rescue/patch-*.sh; do [ -f "$p" ] && { echo "[+] $(basename $p)"; . "$p"; }; done
-sync; umount $T || hold "[BLAD] umount"
+sync; umount $T || hold "[ERROR] umount"
 sync
 W=20; [ $PREV = 1 ] && W=90
-echo; echo "GOTOWE. WYJMIJ pendrive. Restart za $W s - potem system startuje z eMMC."
-echo "Ok. 2 minuty po starcie na ekranie pojawi sie diagnostyka - zrob zdjecie."
+echo; echo "DONE. REMOVE the USB stick. Restart in $W s - then the system boots from the eMMC."
+echo "About 2 minutes after boot the diagnostics appear on the screen - take a photo."
 sleep $W
 exec 3>/dev/watchdog0 2>/dev/null
 busybox reboot -f

@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=YouTube
-Comment=Szukaj i odtwarzaj filmy z YouTube w odtwarzaczu (płynnie)
+Comment=Search and play YouTube videos in a media player (smoothly)
 Exec=surface2-youtube
 Icon=applications-multimedia
 Categories=AudioVideo;Video;Network;

@@ -5048,13 +5048,13 @@ index f632d99..63532c0 100644
           return FALSE;
        }
 +   } else if (handle->type == WINSYS_HANDLE_TYPE_FD) {
-+      /* dmabuf: tak przekazują bufory GBM, EGL_MESA_image_dma_buf_export i DRI3 */
++      /* dmabuf: this is how GBM, EGL_MESA_image_dma_buf_export and DRI3 pass buffers */
 +      err = drm_tegra_bo_to_dmabuf(resource->bo, &handle->handle);
 +      if (err < 0) {
 +         fprintf(stderr, "drm_tegra_bo_to_dmabuf() failed: %d\n", err);
 +         return FALSE;
 +      }
-+      /* bufor wychodzi poza proces - nie może wrócić do puli buforów */
++      /* buffer leaves the process - it must not go back to the buffer pool */
 +      drm_tegra_bo_forbid_caching(resource->bo);
     } else {
        fprintf(stdout, "unsupported handle type: %d\n", handle->type);

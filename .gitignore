@@ -1,4 +1,4 @@
-# Duże binaria i artefakty — nigdy do repo
+# Large binaries and artifacts — never in the repo
 *.iso
 *.img
 *.img.xz
@@ -15,8 +15,8 @@
 *.jpeg
 *.png
 
-# Rozpakowane obrazy / rootfs / buildy (surfacert/build to rozpakowany rootfs RPi;
-# surface2-linux/build to NASZE skrypty pipeline'u i są śledzone)
+# Unpacked images / rootfs / build outputs (surfacert/build is an unpacked RPi rootfs;
+# surface2-linux/build holds OUR pipeline scripts and IS tracked)
 surfacert/build/
 isobuild/
 sdcard/
@@ -29,7 +29,7 @@ bootchain/
 kernel-payload/
 debian-usb/
 
-# Klony cudzych projektów (referencja, nie wendorujemy)
+# Clones of third-party projects (reference only, not vendored)
 resources/fusee/
 resources/uboot/
 resources/kernel/
@@ -39,11 +39,11 @@ resources/boot-chain/
 tegra30_debrick/
 openrt-*/
 
-# Lokalna konfiguracja z prawdziwymi danymi (gdyby powstała)
+# Local config with real data (should it ever exist)
 *.env
 config.local
 secrets*
 
-# Śmieci
+# Junk
 *.log
 .DS_Store

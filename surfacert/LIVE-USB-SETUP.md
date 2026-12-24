@@ -1,52 +1,52 @@
-# RANO: Ubuntu Live USB → dokończenie Surface RT (krok 3-4)
+# MORNING: Ubuntu Live USB → finishing Surface RT (steps 3-4)
 
-Wszystko przygotowane na VM. Twoja robota rano = flash + boot + jedna wklejka. Reszta po SSH.
+Everything is prepared on the VM. Your job in the morning = flash + boot + one paste. The rest over SSH.
 
-## Co już gotowe (na VM, nic nie musisz robić)
-- ✅ Karta SD nagrana (jądro + rootfs + mwifiex)
-- ✅ ISO Ubuntu pobrane i zweryfikowane: `~/surfacert/ubuntu-24.04.5.1-desktop-amd64.iso`
-- ✅ U-Boot zbudowany z **poprawnym** devicetree Open RT: `~/surfacert/build/u-boot/u-boot-dtb-tegra.bin`
-- ✅ Płyta startowa Linuksa, exploit, nvflash — gotowe do odpalenia natywnie
+## What is already done (on the VM, nothing for you to do)
+- ✅ SD card written (kernel + rootfs + mwifiex)
+- ✅ Ubuntu ISO downloaded and verified: `~/surfacert/ubuntu-24.04.5.1-desktop-amd64.iso`
+- ✅ U-Boot built with the **correct** Open RT devicetree: `~/surfacert/build/u-boot/u-boot-dtb-tegra.bin`
+- ✅ Linux boot media, exploit, nvflash — ready to run natively
 
-Dlaczego live USB, nie WSL: usbip (WSL) NIE przenosi exploita fusée. Natywny Linux na
-laptopie = stabilne USB + działający exploit + nvflash.
+Why a live USB, not WSL: usbip (WSL) does NOT carry the fusée exploit across. Native Linux on
+the laptop = stable USB + a working exploit + nvflash.
 
 ---
 
-## 1. Zrób pendrive z Ubuntu (Windows, Rufus) — można dziś wieczorem
-ISO masz na VM. Pobierz je na laptop (jedno z):
-- w przeglądarce: https://releases.ubuntu.com/24.04/ubuntu-24.04.5.1-desktop-amd64.iso
+## 1. Make an Ubuntu USB stick (Windows, Rufus) — can be done tonight
+The ISO is on the VM. Download it to the laptop (one of):
+- in a browser: https://releases.ubuntu.com/24.04/ubuntu-24.04.5.1-desktop-amd64.iso
   (SHA256: `4da4a0c9035da8e68a59a838674f403f0a54472c78a83b4fb7f78d03588f85a7`)
-- albo scp z VM: `scp user@vm.lan:$HOME/surfacert/ubuntu-24.04.5.1-desktop-amd64.iso .`
+- or scp from the VM: `scp user@vm.lan:$HOME/surfacert/ubuntu-24.04.5.1-desktop-amd64.iso .`
 
-Nagraj **Rufus‑em na ZAPASOWY pendrive ≥8 GB** (NIE na kartę Surface!). Domyślne ustawienia.
+Write it with **Rufus to a SPARE USB stick ≥8 GB** (NOT to the Surface card!). Default settings.
 
-## 2. Bootnij laptop z pendrive'a
-Restart → **F12** (Dell boot menu) → wybierz pendrive (UEFI) → **„Try Ubuntu"** (NIE Install).
+## 2. Boot the laptop from the USB stick
+Restart → **F12** (Dell boot menu) → choose the USB stick (UEFI) → **"Try Ubuntu"** (NOT Install).
 
-## 3. W live Ubuntu: sieć + SSH (jedna wklejka)
-- Podłącz sieć: kabel LAN / stacja dokująca (auto) albo Wi‑Fi (ikona u góry). Ma być sieć 192.168.x.x.
-- Terminal (Ctrl+Alt+T), wklej:
+## 3. In live Ubuntu: network + SSH (one paste)
+- Connect to the network: LAN cable / docking station (automatic) or Wi‑Fi (icon at the top). The network should be 192.168.x.x.
+- Terminal (Ctrl+Alt+T), paste:
 ```bash
 sudo apt update && sudo apt install -y openssh-server
 mkdir -p ~/.ssh && chmod 700 ~/.ssh
 echo 'ssh-ed25519 AAAA...YOUR-PUBLIC-KEY... you@host' >> ~/.ssh/authorized_keys
 chmod 600 ~/.ssh/authorized_keys
 sudo systemctl start ssh
-echo "==> PODAJ CLAUDE TEN IP:"; hostname -I
+echo "==> GIVE CLAUDE THIS IP:"; hostname -I
 ```
-Podaj mi **IP** (z ostatniej linii) i **użytkownika** (zwykle `ubuntu`).
+Give me the **IP** (from the last line) and the **user** (usually `ubuntu`).
 
-## 4. Surface (potem ja przejmuję przez SSH)
-1. Karta (nagrana) w Surface.
-2. RCM: wyłącz całkowicie (Power ~10 s) → trzymaj **Vol‑Up** + wciśnij **Power** → czarny ekran.
-3. Kabel A‑A **bezpośrednio w port USB laptopa — NIE przez stację dokującą** (dok migotał).
-4. Napisz „gotowe".
+## 4. Surface (then I take over via SSH)
+1. The card (written) in the Surface.
+2. RCM: power off completely (Power ~10 s) → hold **Vol‑Up** + press **Power** → black screen.
+3. An A‑A cable **directly into the laptop's USB port — NOT through the docking station** (the dock flickered).
+4. Write "done".
 
-Wtedy ja (po SSH): skopiuję u-boot z VM, sklonuję narzędzia, zainstaluję i386+pyusb,
-i odpalę: `fusee-launcher` → `nvflash --getbct` → `nvflash_patched --setbct ... --bl u-boot-dtb-tegra.bin --go`.
-U‑Boot ruszy z RAM (nic trwale nie zapisywane), wczyta jądro z karty → **Linux bootuje**.
+Then I (over SSH): copy u-boot from the VM, clone the tools, install i386+pyusb,
+and run: `fusee-launcher` → `nvflash --getbct` → `nvflash_patched --setbct ... --bl u-boot-dtb-tegra.bin --go`.
+U‑Boot starts from RAM (nothing written permanently), loads the kernel from the card → **Linux boots**.
 
 ---
-Mój klucz publiczny (gdyby trzeba dodać ręcznie):
+My public key (in case it needs to be added manually):
 `ssh-ed25519 AAAA...YOUR-PUBLIC-KEY... you@host`

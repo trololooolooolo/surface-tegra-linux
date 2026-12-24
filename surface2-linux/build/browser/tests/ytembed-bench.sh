@@ -20,7 +20,7 @@ echo "next 30 s in the page: dropped=$((b - a)) avsync $(q avsync | cut -d= -f2)
 q --cmd set_property fullscreen true > /dev/null; sleep 5; b=$(n)
 top -b -n 2 -d 10 | awk '/^top/{n++} n==2 && /mpv|WebKitWeb|python3|Xorg/{printf "%s %s%% ", $NF, $9}' > /tmp/ytembed-bench.cpu
 sleep 20; c=$(n)
-echo "30 s full screen: dropped=$((c - b)) $(q fullscreen avsync estimated-vf-fps) browser $(xdotool search --name Przeglądarka getwindowgeometry | grep Geometry | tr -s " ") | $(cat /tmp/ytembed-bench.cpu)"
+echo "30 s full screen: dropped=$((c - b)) $(q fullscreen avsync estimated-vf-fps) browser $(xdotool search --name Browser getwindowgeometry | grep Geometry | tr -s " ") | $(cat /tmp/ytembed-bench.cpu)"
 q --cmd set_property fullscreen false > /dev/null; sleep 3
 for p in $(pgrep -x python3); do grep -qa surface2-browser /proc/$p/cmdline && kill $p; done
 sleep 4; echo "players left: $(pgrep -x mpv | wc -l)"

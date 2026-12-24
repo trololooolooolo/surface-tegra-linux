@@ -1,92 +1,92 @@
-# Pendrive z trwałą pamięcią (persistence) — Ubuntu 26.04.1 LTS
+# USB stick with persistent storage (persistence) — Ubuntu 26.04.1 LTS
 
-Cel: live USB, który **pamięta ustawienia między restartami** (klucz SSH, pakiety,
-konfigurację), żeby nie trzeba było za każdym razem od zera puszczać `prepare-live.sh`.
-Opcjonalnie szybszy start przez wczytanie systemu do RAM-u (`toram`).
+Goal: a live USB that **remembers settings across restarts** (SSH key, packages,
+configuration), so you don't have to run `prepare-live.sh` from scratch every time.
+Optionally, a faster start by loading the system into RAM (`toram`).
 
-Dziś najnowsze stabilne wydanie to **Ubuntu 26.04.1 LTS „Resolute Raccoon"** — i to
-polecam (nowszy kernel = lepsza obsługa czytników kart niż na 24.04, wsparcie do 2031).
-
----
-
-## Co pobrać (na laptopie z Windows)
-
-1. **ISO Ubuntu 26.04.1 LTS Desktop (amd64)** — https://ubuntu.com/download/desktop
-   (plik ~6 GB, nazwa typu `ubuntu-26.04.1-desktop-amd64.iso`)
-2. **Rufus** (wersja portable, nic nie instaluje) — https://rufus.ie
-
-Pendrive: **min. 16 GB, polecam 32 GB** (trwała pamięć zjada miejsce).
-UWAGA: cała zawartość pendrive'a zostanie **skasowana**.
+The newest stable release today is **Ubuntu 26.04.1 LTS "Resolute Raccoon"** — and that's
+what I recommend (a newer kernel = better card-reader support than on 24.04, supported until 2031).
 
 ---
 
-## Wariant A — Rufus + partycja trwała  (najszybszy do zrobienia, POLECANY)
+## What to download (on the Windows laptop)
 
-1. Włóż pendrive, uruchom Rufus.
-2. **Device** = Twój pendrive (upewnij się, że to właściwy!).
-3. **Boot selection** → `SELECT` → wskaż pobrane ISO Ubuntu.
-4. Pojawi się suwak **„Persistent partition size"** → ustaw np. **8–16 GB**
-   (to miejsce na zapamiętane zmiany; reszta pójdzie na system).
-5. Partition scheme: **GPT**, Target system: **UEFI** (dla tego laptopa OK).
-6. `START`. Rufus zapyta o tryb zapisu:
-   - wybierz **„Write in ISO Image mode"** — ⚠️ trwała pamięć działa TYLKO w tym trybie,
-     w „DD mode" suwak persistence nie zadziała.
-7. Poczekaj do końca, wyjmij, włóż do docelowego laptopa, zabootuj z USB.
-8. W menu GRUB wybierz **„Try or Install Ubuntu"** → **„Try Ubuntu"**.
-   Od teraz zmiany (klucz SSH, pakiety) **zostają** po restarcie.
+1. **Ubuntu 26.04.1 LTS Desktop ISO (amd64)** — https://ubuntu.com/download/desktop
+   (~6 GB file, named something like `ubuntu-26.04.1-desktop-amd64.iso`)
+2. **Rufus** (portable version, installs nothing) — https://rufus.ie
 
-> Jeśli persistence na najnowszym Ubuntu nie chce zapisywać (zdarza się z casper),
-> przejdź do Wariantu B — jest najpewniejszy.
+USB stick: **16 GB minimum, 32 GB recommended** (persistent storage eats up space).
+NOTE: the entire contents of the USB stick will be **erased**.
 
 ---
 
-## Wariant B — Pełna instalacja na pendrive  (najbardziej niezawodny + najszybszy w działaniu)
+## Variant A — Rufus + persistent partition  (quickest to set up, RECOMMENDED)
 
-To nie jest „live" — to normalny Ubuntu zainstalowany NA pendrive. Pamięta wszystko
-w 100%, działa szybciej (ext4 zamiast squashfs), przeżywa aktualizacje.
-Potrzebne 2 pendrive'y: jeden z instalatorem (zrób Rufusem jak wyżej, bez persistence),
-drugi jako cel instalacji (≥16 GB).
+1. Insert the USB stick, launch Rufus.
+2. **Device** = your USB stick (make sure it's the right one!).
+3. **Boot selection** → `SELECT` → point to the downloaded Ubuntu ISO.
+4. A **"Persistent partition size"** slider will appear → set it to e.g. **8–16 GB**
+   (this is the space for remembered changes; the rest goes to the system).
+5. Partition scheme: **GPT**, Target system: **UEFI** (fine for this laptop).
+6. `START`. Rufus will ask about the write mode:
+   - choose **"Write in ISO Image mode"** — ⚠️ persistent storage works ONLY in this mode;
+     in "DD mode" the persistence slider will not work.
+7. Wait until it finishes, remove it, insert it into the target laptop, boot from USB.
+8. In the GRUB menu choose **"Try or Install Ubuntu"** → **"Try Ubuntu"**.
+   From now on, changes (SSH key, packages) **persist** across restarts.
 
-1. Zabootuj z pendrive'a-instalatora → **„Try Ubuntu"** (albo od razu „Install").
-2. Uruchom instalator, a gdy zapyta o dysk — **wskaż drugi pendrive**
-   (sprawdź rozmiar/nazwę, żeby NIE trafić w dysk laptopa!).
-3. „Erase disk and install Ubuntu" na tym pendrive. Dokończ instalację, restart,
-   wyjmij instalator, bootuj z docelowego pendrive'a.
-4. Raz ustawiasz konto `ubuntu`, raz puszczasz `prepare-live.sh` — i gotowe na zawsze.
-
----
-
-## Szybciej: start z RAM-u (`toram`) — opcjonalnie
-
-Laptop ma dość RAM-u (sprawdzone ~15 GB), więc można wczytać cały system do pamięci:
-czytnik/USB jest wtedy wolny i system jest bardzo responsywny.
-
-W menu GRUB przy „Try or Install Ubuntu" naciśnij **`e`**, znajdź linię zaczynającą się
-od `linux ...`, dopisz na jej końcu spację i **`toram`**, potem **Ctrl+X** żeby zabootować.
-
-> `toram` + persistence (Wariant A): zwykle działa, ale gdyby zmiany przestały się
-> zapisywać — zrezygnuj z `toram`. W Wariancie B `toram` jest zbędny.
+> If persistence won't save on the newest Ubuntu (it happens with casper),
+> switch to Variant B — it's the most reliable.
 
 ---
 
-## Po zabootowaniu (robisz RAZ przy trwałej pamięci)
+## Variant B — Full installation on a USB stick  (most reliable + fastest in use)
 
-1. Podłącz sieć (ma być `192.168.x.x`).
+This isn't "live" — it's a normal Ubuntu installed ONTO a USB stick. It remembers everything
+100%, runs faster (ext4 instead of squashfs), and survives updates.
+You need 2 USB sticks: one with the installer (make it with Rufus as above, without persistence),
+the other as the installation target (≥16 GB).
+
+1. Boot from the installer USB stick → **"Try Ubuntu"** (or go straight to "Install").
+2. Launch the installer, and when it asks about the disk — **point to the second USB stick**
+   (check the size/name so you do NOT hit the laptop's disk!).
+3. "Erase disk and install Ubuntu" on that USB stick. Finish the installation, restart,
+   remove the installer, boot from the target USB stick.
+4. You set up the `ubuntu` account once, run `prepare-live.sh` once — and you're set forever.
+
+---
+
+## Faster: start from RAM (`toram`) — optional
+
+The laptop has enough RAM (verified ~15 GB), so you can load the whole system into memory:
+the reader/USB is then free and the system is very responsive.
+
+In the GRUB menu, at "Try or Install Ubuntu" press **`e`**, find the line starting with
+`linux ...`, append a space and **`toram`** at its end, then **Ctrl+X** to boot.
+
+> `toram` + persistence (Variant A): usually works, but if changes stop being
+> saved — drop `toram`. In Variant B, `toram` is unnecessary.
+
+---
+
+## After booting (done ONCE with persistent storage)
+
+1. Connect to the network (should be `192.168.x.x`).
 2. Terminal (Ctrl+Alt+T):
    ```
    bash prepare-live.sh
    ```
-   (skopiuj `prepare-live.sh` na pendrive, albo wklej jego treść do terminala)
-3. Podaj mi adres IP z ostatniej linii (user: `ubuntu`).
+   (copy `prepare-live.sh` to the USB stick, or paste its contents into the terminal)
+3. Give me the IP address from the last line (user: `ubuntu`).
 
-Przy trwałej pamięci klucz SSH hosta też zostaje ten sam, więc znika błąd
-„REMOTE HOST IDENTIFICATION HAS CHANGED" przy kolejnych wejściach.
+With persistent storage, the host SSH key also stays the same, so the
+"REMOTE HOST IDENTIFICATION HAS CHANGED" error on subsequent logins goes away.
 
 ---
 
-## Którą opcję wybrać
+## Which option to choose
 
-- **Masz 5 minut i jeden pendrive** → Wariant A (Rufus + persistence).
-- **Chcesz mieć spokój raz na zawsze / A nie zapisuje** → Wariant B (pełna instalacja).
-- Do tempa pracy przy karcie i tak kluczowa jest **dobra karta SD** — to wciąż nasz
-  jedyny realny bloker. Trwały pendrive tylko oszczędza nam powtarzania konfiguracji.
+- **You have 5 minutes and one USB stick** → Variant A (Rufus + persistence).
+- **You want peace of mind once and for all / A won't save** → Variant B (full installation).
+- For working pace with the card, a **good SD card** is key regardless — it's still our
+  only real blocker. A persistent USB stick just saves us from repeating the configuration.

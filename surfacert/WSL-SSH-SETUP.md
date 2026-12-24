@@ -1,13 +1,13 @@
-# WSL2 SSH — udostępnienie laptopa dla Claude (krok 3-4 Surface RT)
+# WSL2 SSH — exposing the laptop to Claude (Surface RT steps 3-4)
 
-Cel: Claude (z VM `vm.lan`) loguje się po SSH do WSL2 na laptopie i prowadzi
-stamtąd fusee-launcher + nvflash + U-Boot. Laptop ma dobre USB, host PVE ma słabe.
+Goal: Claude (from the VM `vm.lan`) logs in over SSH to WSL2 on the laptop and runs
+fusee-launcher + nvflash + U-Boot from there. The laptop has good USB; the PVE host has poor USB.
 
 ---
 
-## 1. W WSL2 (Ubuntu) — SSH server + klucz Claude
+## 1. In WSL2 (Ubuntu) — SSH server + Claude's key
 
-Wklej w terminalu WSL:
+Paste in the WSL terminal:
 
 ```bash
 sudo apt update && sudo apt install -y openssh-server
@@ -18,16 +18,16 @@ sudo service ssh start
 whoami ; hostname -I
 ```
 
-Zanotuj: **użytkownik** (`whoami`) i **IP WSL** (`hostname -I`).
+Note down: the **user** (`whoami`) and the **WSL IP** (`hostname -I`).
 
 ---
 
-## 2. Wystawienie WSL w sieci LAN
+## 2. Exposing WSL on the LAN
 
-WSL2 domyślnie jest za NAT-em Windowsa. Wybierz jedną opcję:
+WSL2 is behind Windows NAT by default. Choose one option:
 
-### A) Windows 11 — tryb mirrored (najprościej)
-Utwórz `C:\Users\<Ty>\.wslconfig`:
+### A) Windows 11 — mirrored mode (simplest)
+Create `C:\Users\<You>\.wslconfig`:
 ```
 [wsl2]
 networkingMode=mirrored
@@ -36,60 +36,60 @@ PowerShell:
 ```
 wsl --shutdown
 ```
-Otwórz WSL ponownie i `sudo service ssh start`.
-WSL ma teraz ten sam IP co laptop w LAN → łączę się na `IP_laptopa:22`.
+Open WSL again and `sudo service ssh start`.
+WSL now has the same IP as the laptop on the LAN → I connect to `laptop_IP:22`.
 
-### B) Win10/11 — port-proxy (PowerShell jako ADMIN)
+### B) Win10/11 — port-proxy (PowerShell as ADMIN)
 ```
-netsh interface portproxy add v4tov4 listenport=2222 listenaddress=0.0.0.0 connectport=22 connectaddress=<IP_WSL_z_hostname_-I>
+netsh interface portproxy add v4tov4 listenport=2222 listenaddress=0.0.0.0 connectport=22 connectaddress=<WSL_IP_from_hostname_-I>
 netsh advfirewall firewall add rule name="WSL SSH" dir=in action=allow protocol=TCP localport=2222
 ```
-Łączę się na `IP_laptopa:2222`.
+I connect to `laptop_IP:2222`.
 
 ---
 
-## 3. Przekaż Claude
-- **IP laptopa w LAN** (z Windows: `ipconfig`, adres w sieci 192.168.x.x)
-- **użytkownik** WSL
-- **port** (22 dla A, 2222 dla B)
+## 3. Hand to Claude
+- **the laptop's LAN IP** (from Windows: `ipconfig`, the address on the 192.168.x.x network)
+- the WSL **user**
+- the **port** (22 for A, 2222 for B)
 
-Claude sprawdzi łączność z VM i się zaloguje.
+Claude will check connectivity from the VM and log in.
 
 ---
 
-### ✅ Skonfigurowane 2026-12-13
-- Połączenie: `ssh user@wsl.lan` (port 22), distro `Ubuntu-24.04`, tryb mirrored
-- sshd: tylko klucze (`/etc/ssh/sshd_config.d/10-keys-only.conf`), bez roota
-- Zapora Hyper-V: reguła `WSL-SSH-22` (TCP 22 inbound)
-- sudo bez hasła dla `user`: `/etc/sudoers.d/90-user-nopasswd`
-- Na VM alias `ssh wsl-surface` (klucz `~/.ssh/id_surface`)
-- WSL wyłącza się bez otwartej sesji → trzeba trzymać otwarte okno WSL albo uruchomić podtrzymanie:
+### ✅ Configured 2026-12-13
+- Connection: `ssh user@wsl.lan` (port 22), distro `Ubuntu-24.04`, mirrored mode
+- sshd: keys only (`/etc/ssh/sshd_config.d/10-keys-only.conf`), no root
+- Hyper-V firewall: rule `WSL-SSH-22` (TCP 22 inbound)
+- passwordless sudo for `user`: `/etc/sudoers.d/90-user-nopasswd`
+- On the VM, the alias `ssh wsl-surface` (key `~/.ssh/id_surface`)
+- WSL shuts down without an open session → you must keep a WSL window open or run a keep-alive:
   `Start-Process wsl.exe -ArgumentList '-d','Ubuntu-24.04','--exec','sleep','infinity' -WindowStyle Hidden`
 
 ---
 
-## 4. usbipd — podpięcie Surface (APX) do WSL  *(po zalogowaniu Claude)*
+## 4. usbipd — attaching the Surface (APX) to WSL  *(after Claude logs in)*
 
-Na Windows (raz):
+On Windows (once):
 ```
 winget install usbipd
 ```
-Surface w RCM → kabel A-A do laptopa → PowerShell jako ADMIN:
+Surface in RCM → A-A cable to the laptop → PowerShell as ADMIN:
 ```
-usbipd list                      # znajdź VID:PID 0955:7130, zanotuj BUSID
-usbipd bind --busid <BUSID>      # raz, wymaga admina
+usbipd list                      # find VID:PID 0955:7130, note the BUSID
+usbipd bind --busid <BUSID>      # once, requires admin
 usbipd attach --wsl --busid <BUSID> --auto-attach
 ```
-`--auto-attach` sam podłączy urządzenie z powrotem, gdy payload je przeenumeruje
-(to był problem na Proxmoksie — tu rozwiązany).
+`--auto-attach` reattaches the device by itself when the payload re-enumerates it
+(this was a problem on Proxmox — solved here).
 
-Potem w WSL `lsusb | grep 0955` musi pokazać APX — i Claude przejmuje:
-zależności (i386 libs, pyusb), klon `tegra30_debrick`, payload → `nvflash --getbct`,
-a na końcu U-Boot `--go` (U-Boot uruchamiany z RAM, nic nie jest trwale zapisywane).
+Then in WSL `lsusb | grep 0955` must show APX — and Claude takes over:
+dependencies (i386 libs, pyusb), clone of `tegra30_debrick`, payload → `nvflash --getbct`,
+and finally U-Boot `--go` (U-Boot is run from RAM, nothing is written permanently).
 
 ---
 
-## Klucz publiczny Claude (gdyby trzeba dodać ponownie)
+## Claude's public key (in case it needs to be added again)
 ```
 ssh-ed25519 AAAA...YOUR-PUBLIC-KEY... you@host
 ```

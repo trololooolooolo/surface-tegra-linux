@@ -1,13 +1,13 @@
-/* longpress.c (wersja 2) - prawy klik przez przytrzymanie palca na ekranie dotykowym.
+/* longpress.c (version 2) - right click by holding a finger on the touchscreen.
  *
- * Przechwytuje (EVIOCGRAB) prawdziwy ekran dotykowy i przekazuje zdarzenia dalej przez
- * klon uinput "longpress touchscreen". Poczatek dotyku jednym palcem jest wstrzymywany:
- *  - palec puszczony / ruszony / drugi palec przed uplywem DELAY_MS -> zdarzenia ida dalej
- *    bez zmian (zwykle stukniecie, przeciaganie, gesty),
- *  - palec trzymany w miejscu DELAY_MS -> dotyk NIE jest przekazywany wcale, a osobne
- *    urzadzenie "longpress right click" (wskaznik bezwzgledny) ustawia kursor w tym miejscu
- *    i wysyla sam prawy klik. Dzieki temu puszczenie palca nie zamyka menu.
- * Budowa: gcc -O2 -o longpress longpress.c $(pkg-config --cflags --libs libevdev)
+ * Grabs (EVIOCGRAB) the real touchscreen and forwards events through a
+ * uinput clone "longpress touchscreen". The start of a one-finger touch is held back:
+ *  - finger released / moved / a second finger before DELAY_MS elapses -> events pass through
+ *    unchanged (normal tap, drag, gestures),
+ *  - finger held still for DELAY_MS -> the touch is NOT forwarded at all, and a separate
+ *    "longpress right click" device (absolute pointer) places the cursor at that spot
+ *    and sends a lone right click. This way lifting the finger does not close the menu.
+ * Build: gcc -O2 -o longpress longpress.c $(pkg-config --cflags --libs libevdev)
  */
 #include <stdio.h>
 #include <stdlib.h>

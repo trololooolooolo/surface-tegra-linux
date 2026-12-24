@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=Przeglądarka (GPU)
-GenericName=Przeglądarka internetowa
-Comment=Przeglądarka dotykowa z rysowaniem na układzie graficznym Tegra 4
+Name=Browser (GPU)
+GenericName=Web Browser
+Comment=Touch browser rendered on the Tegra 4 GPU
 Exec=surface2-browser %U
 Icon=web-browser
 Terminal=false
