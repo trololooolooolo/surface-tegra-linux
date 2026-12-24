@@ -1,0 +1,9 @@
+[Unit]
+Description=Surface 2 accelerated display (tegra-drm) bring-up
+Before=surface2-xorg-select.service lightdm.service display-manager.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/surface2-accel-display
+[Install]
+WantedBy=multi-user.target

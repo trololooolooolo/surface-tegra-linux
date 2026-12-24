@@ -1,0 +1,8 @@
+[Unit]
+Description=Restore stock Wi-Fi firmware if the trial firmware has no link
+After=NetworkManager.service
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/surface2-fw-guard
+[Install]
+WantedBy=multi-user.target

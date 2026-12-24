@@ -1,0 +1,9 @@
+#!/bin/sh
+# Surface 2: VLC 3.0.23 (Ubuntu 26.04 armhf) crashes with SIGBUS on misaligned condition
+# variables -> preload the shim. Video goes out through the Xv hardware overlay; decoding is
+# One instance: opening another file replaces what is playing instead of starting a second VLC.
+# software (the Tegra 4 hardware decoder driver cannot do CABAC), tuned for speed.
+export LD_PRELOAD=/usr/local/lib/libvlc-condalign.so${LD_PRELOAD:+:$LD_PRELOAD}
+exec /usr/bin/vlc --vout=xcb_xv --avcodec-hw=none --avcodec-threads=4 --avcodec-fast \
+    --avcodec-skiploopfilter=1 --no-video-title-show --qt-minimal-view \
+    --one-instance --no-playlist-enqueue "$@"

@@ -1,0 +1,11 @@
+[Unit]
+Description=Surface 2 long-press right click (touchscreen -> uinput)
+ConditionPathExists=/dev/uinput
+After=systemd-udev-settle.service surface2-accel-display.service
+Before=lightdm.service display-manager.service
+[Service]
+ExecStart=/usr/local/bin/longpress
+Restart=on-failure
+RestartSec=2
+[Install]
+WantedBy=multi-user.target

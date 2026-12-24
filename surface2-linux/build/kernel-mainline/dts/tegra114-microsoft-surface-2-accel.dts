@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Microsoft Surface 2, accelerated display variant: tegra-drm (DC0 -> DSI-A -> LTL106HL02)
+ * as in the reference "-drm" tree, plus the fix for the dead touchscreen in that mode.
+ *
+ * GPIO K6 is not (only) a panel reset: per the Surface 2 ACPI tables it switches the
+ * VDD rail of the Atmel touch controller. The panel driver pulses it and leaves it low,
+ * which powers the touchscreen down (no interrupts). The firmware leaves K6 high with the
+ * panel already initialised, so: take K6 away from the panel and keep it on as a regulator
+ * that feeds the touchscreen.
+ */
+/dts-v1/;
+
+#include "tegra114-microsoft-surface-2-drm.dts"
+
+/ {
+	touch_vdd: regulator-touch-vdd {
+		compatible = "regulator-fixed";
+		regulator-name = "vdd-touch-k6";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		enable-active-high;
+		gpio = <&gpio TEGRA_GPIO(K, 6) GPIO_ACTIVE_HIGH>;
+		regulator-boot-on;
+		regulator-always-on;
+	};
+};
+
+&dsia {
+	panel@0 {
+		/delete-property/ reset-gpios;
+	};
+};
+
+&{/i2c@7000c400/touchscreen@4b} {
+	vdd-supply = <&touch_vdd>;
+	post-power-on-delay-ms = <70>;
+};
+
+/*
+ * Bluetooth UART (UART-D, 88W8797 BT side): serial-tegra needs a "serialN" alias (-> ttyTHS1)
+ * and a reset named "serial"; without them the driver does not bind and there is no tty.
+ */
+/ {
+	aliases {
+		serial1 = &uartd;
+	};
+};
+
+&uartd {
+	reset-names = "serial";
+};
+
+/*
+ * TPS65090 charger: give the charger driver a node so the desktop gets an AC "online" supply
+ * (tps65090-ac), and drop the PMIC interrupt. With the interrupt wired the line stays asserted
+ * and the kernel logs "irq 78: nobody cared" after 100000 spurious hits (same finding as
+ * surface2-revival README, Fix 2); without it the charger driver polls every 2 s instead.
+ */
+&{/i2c@7000d000/pmic@48} {
+	/delete-property/ interrupts;
+	/delete-property/ interrupt-parent;
+
+	charger {
+		compatible = "ti,tps65090-charger";
+		/* no "ti,enable-low-current-chrg": it makes the driver write CG_CTRL5 = 0x20,
+		 * which turns automatic recharge off and termination off (charger then runs
+		 * into its safety timer).  Takes effect with the next DTB build; until then
+		 * surface2-charge-keeper rewrites the register. */
+	};
+};

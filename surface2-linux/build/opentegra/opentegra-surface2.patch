@@ -1,0 +1,201 @@
+SPDX-License-Identifier: MIT
+Changes to grate-driver xf86-video-opentegra (base commit 9be4b4a): mirrored composite sources, DRI3 pixmap import, dma-buf import fixes.
+
+diff --git a/src/dri2.c b/src/dri2.c
+index 27682a0..c5670f9 100644
+--- a/src/dri2.c
++++ b/src/dri2.c
+@@ -1,5 +1,7 @@
+ #include "driver.h"
+ 
++static void tegra_dri3_screen_init(ScreenPtr screen);
++
+ enum tegra_dri2_frame_event_type {
+     MS_DRI2_QUEUE_SWAP,
+     MS_DRI2_WAIT_MSC,
+@@ -867,9 +869,114 @@ Bool TegraDRI2ScreenInit(ScreenPtr screen)
+ 
+     xf86DrvMsg(scrn->scrnIndex, X_INFO, "DRI2 initialized\n");
+ 
++    tegra_dri3_screen_init(screen);
++
+     return TRUE;
+ }
+ 
++#include <xorg/dri3.h>
++
++static int tegra_dri3_open_client(ClientPtr client, ScreenPtr screen,
++                                  RRProviderPtr provider, int *out)
++{
++    TegraPtr tegra = TegraPTR(xf86ScreenToScrn(screen));
++    int fd;
++
++    if (!tegra->path)
++        return BadAlloc;
++
++    fd = open(tegra->path, O_RDWR | O_CLOEXEC);
++    if (fd < 0)
++        return BadAlloc;
++
++    *out = fd;
++
++    return Success;
++}
++
++static PixmapPtr tegra_dri3_pixmap_from_fd(ScreenPtr screen, int fd,
++                                           CARD16 width, CARD16 height,
++                                           CARD16 stride, CARD8 depth,
++                                           CARD8 bpp)
++{
++    ScrnInfoPtr scrn = xf86ScreenToScrn(screen);
++    TegraPtr tegra = TegraPTR(scrn);
++    struct tegra_pixmap *priv;
++    struct drm_tegra_bo *bo;
++    PixmapPtr pixmap;
++    uint32_t size;
++
++    if (bpp != 32 || (depth != 24 && depth != 32) || !width || !height ||
++        stride < width * 4 || (stride & 3))
++        return NULL;
++
++    if (drm_tegra_bo_from_dmabuf(&bo, tegra->drm, fd, 0) < 0)
++        return NULL;
++
++    if (drm_tegra_bo_get_size(bo, &size) < 0 || size < (uint32_t) stride * height)
++        goto err_bo;
++
++    pixmap = screen->CreatePixmap(screen, 0, 0, depth, 0);
++    if (!pixmap)
++        goto err_bo;
++
++    if (!screen->ModifyPixmapHeader(pixmap, width, height, depth, bpp,
++                                    stride, NULL))
++        goto err_pixmap;
++
++    priv = exaGetPixmapDriverPrivate(pixmap);
++    if (!priv || priv->type != TEGRA_EXA_PIXMAP_TYPE_NONE)
++        goto err_pixmap;
++
++    /* same shape as a scanout pixmap: a BO that somebody else also holds */
++    priv->type = TEGRA_EXA_PIXMAP_TYPE_BO;
++    priv->bo = bo;
++    priv->tegra_data = true;
++    priv->offscreen = true;
++    priv->accel = true;
++    priv->dri = true;
++    priv->base = pixmap;
++
++    return pixmap;
++
++err_pixmap:
++    screen->DestroyPixmap(pixmap);
++err_bo:
++    drm_tegra_bo_unref(bo);
++
++    return NULL;
++}
++
++static int tegra_dri3_fd_from_pixmap(ScreenPtr screen, PixmapPtr pixmap,
++                                     CARD16 *stride, CARD32 *size)
++{
++    return -1;
++}
++
++static const dri3_screen_info_rec tegra_dri3_info = {
++    .version = 1,
++    .open_client = tegra_dri3_open_client,
++    .pixmap_from_fd = tegra_dri3_pixmap_from_fd,
++    .fd_from_pixmap = tegra_dri3_fd_from_pixmap,
++};
++
++static void tegra_dri3_screen_init(ScreenPtr screen)
++{
++    ScrnInfoPtr scrn = xf86ScreenToScrn(screen);
++    const char *env = getenv("OPENTEGRA_DRI3");
++
++    if (env && env[0] == '0')
++        return;
++
++    if (!TegraPTR(scrn)->exa_enabled)
++        return;
++
++    if (dri3_screen_init(screen, &tegra_dri3_info))
++        xf86DrvMsg(scrn->scrnIndex, X_INFO, "DRI3 initialized (pixmap import only)\n");
++    else
++        xf86DrvMsg(scrn->scrnIndex, X_WARNING, "DRI3 initialization failed\n");
++}
++
+ void TegraDRI2ScreenExit(ScreenPtr screen)
+ {
+     ScrnInfoPtr scrn = xf86ScreenToScrn(screen);
+diff --git a/src/exa/helpers.c b/src/exa/helpers.c
+index b0fbb37..a5d4451 100644
+--- a/src/exa/helpers.c
++++ b/src/exa/helpers.c
+@@ -40,7 +40,10 @@ static bool tegra_exa_simple_transform(PictTransformPtr t)
+     if ((e[0] > 0.0f && e[1] == 0   && e[2] == 0   && e[3] > 0.0f) ||
+         (e[0] == 0   && e[1] < 0.0f && e[2] > 0.0f && e[3] == 0) ||
+         (e[0] < 0.0f && e[1] == 0   && e[2] == 0   && e[3] < 0.0f) ||
+-        (e[0] == 0   && e[1] > 0.0f && e[2] < 0.0f && e[3] == 0))
++        (e[0] == 0   && e[1] > 0.0f && e[2] < 0.0f && e[3] == 0) ||
++        /* mirrored in one axis */
++        (e[0] > 0.0f && e[1] == 0   && e[2] == 0   && e[3] < 0.0f) ||
++        (e[0] < 0.0f && e[1] == 0   && e[2] == 0   && e[3] > 0.0f))
+         return true;
+ 
+     return false;
+@@ -108,6 +111,10 @@ static void tegra_exa_clip_to_pixmap_area(PixmapPtr pix,
+     ACCEL_MSG("in: %d:%d  %d:%d\n", in->x0, in->y0, in->x1, in->y1);
+     ACCEL_MSG("pix: %d:%d\n", pix->drawable.width, pix->drawable.height);
+ 
++    /* in and out_clipped are the same box at every call: read the input before writing */
++    struct tegra_box in_copy = *in;
++    in = &in_copy;
++
+     if (in->x0 < in->x1) {
+         out_clipped->x0 = max(in->x0, 0);
+         out_clipped->x1 = min(in->x1, pix->drawable.width);
+@@ -165,6 +172,18 @@ static void tegra_exa_get_untransformed(PictTransformPtr t_inv,
+         out_untransformed->x1 = in->x1;
+         out_untransformed->y1 = in->y1;
+     }
++
++    /* corners swapped by a mirroring transform: put them back in order */
++    if (out_untransformed->x0 > out_untransformed->x1) {
++        int tmp = out_untransformed->x0;
++        out_untransformed->x0 = out_untransformed->x1;
++        out_untransformed->x1 = tmp;
++    }
++    if (out_untransformed->y0 > out_untransformed->y1) {
++        int tmp = out_untransformed->y0;
++        out_untransformed->y0 = out_untransformed->y1;
++        out_untransformed->y1 = tmp;
++    }
+ }
+ 
+ static void tegra_exa_apply_clip(struct tegra_box *in_out,
+diff --git a/src/tegradrm/tegra.c b/src/tegradrm/tegra.c
+index de7b843..cba886e 100644
+--- a/src/tegradrm/tegra.c
++++ b/src/tegradrm/tegra.c
+@@ -1039,7 +1039,8 @@ int drm_tegra_bo_from_dmabuf(struct drm_tegra_bo **bop, struct drm_tegra *drm,
+ 	errno = 0;
+ 	/* lseek() to get bo size */
+ 	size = lseek(fd, 0, SEEK_END);
+-	lseek(fd, 0, SEEK_CUR);
++	/* dma-buf: SEEK_SET, a dma-buf refuses SEEK_CUR */
++	lseek(fd, 0, SEEK_SET);
+ 	/* store lseek() error number */
+ 	err = -errno;
+ 
+@@ -1049,6 +1050,10 @@ int drm_tegra_bo_from_dmabuf(struct drm_tegra_bo **bop, struct drm_tegra *drm,
+ 	bo->size = size;
+ 	bo->drm = drm;
+ 
++	DRMINITLISTHEAD(&bo->mapping_list_v3);
++	DRMINITLISTHEAD(&bo->push_list);
++	DRMINITLISTHEAD(&bo->bo_list);
++
+ 	VG_BO_ALLOC(bo);
+ 
+ 	/* add ourself into the handle table: */

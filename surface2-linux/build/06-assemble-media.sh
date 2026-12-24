@@ -21,7 +21,7 @@ cp -r "$RC4/efi" "$M/esp/"; cp "$RC4/test.efi" "$RC4/boot.efi" "$M/esp/"
 rm -f "$M"/esp/efi/microsoft/boot/bcd.LOG* "$M"/esp/efi/microsoft/boot/*.blf "$M"/esp/efi/microsoft/boot/*.regtrans-ms
 cp "$M/esp/efi/boot/bootarm.efi" "$M/esp/efi/microsoft/boot/bootmgfw.efi"
 cp "$GOLDEN" "$M/esp/tegra114-microsoft-surface-2.dtb"
-printf 'dtb=tegra114-microsoft-surface-2.dtb root=/dev/mmcblk0p2 console=tty1 consoleblank=0 loglevel=7 systemd.show_status=true cpuidle.off=1 rootwait rw\n' > "$M/cmdline-emmc.txt"
+printf 'dtb=tegra114-microsoft-surface-2.dtb root=/dev/mmcblk0p2 console=tty1 consoleblank=0 loglevel=7 systemd.show_status=true cpuidle.off=1 rootwait rw tegra_wdt.heartbeat=10\n' > "$M/cmdline-emmc.txt"
 
 # --- alternates selectable in install.conf (bring-up fallbacks)
 cp "$RC3/boot.efi" "$M/alt/boot-rc3.efi"

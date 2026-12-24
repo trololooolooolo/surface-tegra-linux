@@ -1,0 +1,11 @@
+#!/bin/sh
+# One-shot hardware report for bring-up; run over SSH or on tty.
+echo "== kernel"; uname -a; cat /proc/cmdline
+echo "== model"; cat /proc/device-tree/model; echo
+echo "== failed units"; systemctl --failed --no-legend
+echo "== drm"; for c in /sys/class/drm/card*-*; do echo "$c $(cat $c/status) $(head -1 $c/modes 2>/dev/null)"; done
+echo "== input"; grep -E '^N:|^H:' /proc/bus/input/devices
+echo "== wifi"; ip -br addr; iw dev 2>/dev/null; dmesg | grep -iE 'mwifiex|mlan' | tail -8
+echo "== gl"; ls /dev/dri; journalctl -b -u phosh --no-pager 2>/dev/null | tail -25
+echo "== mem"; free -m; swapon --show
+echo "== dmesg errors"; dmesg -l err,crit,alert,emerg | tail -30

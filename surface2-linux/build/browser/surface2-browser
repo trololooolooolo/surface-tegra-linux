@@ -1,0 +1,801 @@
+#!/usr/bin/python3
+# surface2-browser: przegladarka dotykowa dla Surface 2 na WebKitGTK 4.1 (GTK 3).
+#
+# Dlaczego osobna przegladarka: uklad graficzny Tegra 4 obsluguje OpenGL ES 2.0. Chromium i
+# aplikacje GTK 4 (Epiphany) wymagaja ES 3.0 i na tym tablecie rysuja wylacznie procesorem.
+# WebKitGTK 4.1 przyjmuje ES 2.0, wiec ze sterownikiem grate (/opt/grate) sklada i rysuje strony
+# na GPU - przewijanie jest 1,5-4x szybsze niz w trybie programowym.
+#
+# Uzycie: surface2-browser [--software] [URL...]
+#   --software   rysowanie procesorem (gdyby sterownik 3D sprawial klopoty)
+import json, os, re, socket, subprocess, sys
+
+GRATE = '/opt/grate/lib/arm-linux-gnueabihf'
+PRESENT_SHIM = GRATE + '/s2present.so'
+if os.environ.get('SURFACE2_BROWSER_ENV') != '1':
+    env = dict(os.environ, SURFACE2_BROWSER_ENV='1')
+    have_grate = os.path.isdir(GRATE + '/dri')
+    software = '--software' in sys.argv[1:] or not have_grate
+    if have_grate:
+        # The libraries have to be in place before the process (and WebKit's helpers) start.
+        # Also in software mode: with the system Mesa, which has no driver for this GPU, EGL
+        # fails to start and the page process dies on heavier pages (seen on bbc.com).
+        env['LD_LIBRARY_PATH'] = GRATE + (':' + env['LD_LIBRARY_PATH'] if env.get('LD_LIBRARY_PATH') else '')
+        env['LIBGL_DRIVERS_PATH'] = GRATE + '/dri'
+        env['GBM_BACKENDS_PATH'] = GRATE + '/gbm'
+    env['WEBKIT_DISABLE_COMPOSITING_MODE'] = '1' if software else '0'
+    # WebKit's own memory allocator (bmalloc) hands out unmapped memory on this 32-bit ARM
+    # system: onet.pl and bbc.com killed the page process within a minute, with or without
+    # the GPU and the JIT (JSObject::allocateMoreOutOfLineStorage reading the start of a
+    # megabyte block), and pages stopped half loaded.  With the C library's allocator:
+    # 0 crashes in 8 loads of onet.pl against 2 per load before.
+    env.setdefault('Malloc', '1')
+    env['SURFACE2_BROWSER_MODE'] = 'CPU' if software else 'GPU'
+    # The Tegra hardware H.264 decoder (v4l2slh264dec) is picked first for plain <video> files but
+    # cannot decode CABAC streams: every frame fails and the element stays green (onet.pl's animated
+    # logo).  Software decoding (ffmpeg) plays them.
+    rank = env.get('GST_PLUGIN_FEATURE_RANK', '')
+    env['GST_PLUGIN_FEATURE_RANK'] = (rank + ',' if rank else '') + 'v4l2slh264dec:NONE'
+    # Frames of an accelerated page reach the X server as GPU buffers (DRI3 pixmaps) and not as
+    # pixels copied twice through the CPU: build/browser/s2present.  Scrolling 38 -> 60 frames/s.
+    # Only this process needs it; the variable is dropped again below so that helpers and
+    # programs started from here do not inherit it.
+    if not software and os.path.exists(PRESENT_SHIM) and env.get('S2PRESENT') != '0':
+        env['LD_PRELOAD'] = PRESENT_SHIM + (' ' + env['LD_PRELOAD'] if env.get('LD_PRELOAD') else '')
+    os.execve(sys.executable, [sys.executable, os.path.abspath(__file__)] +
+              [a for a in sys.argv[1:] if a != '--software'], env)
+
+if PRESENT_SHIM in os.environ.get('LD_PRELOAD', ''):
+    rest = ' '.join(x for x in os.environ['LD_PRELOAD'].split() if x != PRESENT_SHIM)
+    if rest:
+        os.environ['LD_PRELOAD'] = rest
+    else:
+        del os.environ['LD_PRELOAD']
+
+import gi
+gi.require_version('Gtk', '3.0')
+gi.require_version('Gdk', '3.0')
+gi.require_version('GdkX11', '3.0')
+gi.require_version('WebKit2', '4.1')
+from gi.repository import Gtk, Gdk, GdkX11, Gio, GLib, Pango, WebKit2
+
+MODE = os.environ.get('SURFACE2_BROWSER_MODE', 'CPU')
+HOME_URL = 'https://duckduckgo.com/'
+SEARCH = 'https://duckduckgo.com/?q='
+DATA = os.path.join(GLib.get_user_data_dir(), 'surface2-browser')
+CACHE = os.path.join(GLib.get_user_cache_dir(), 'surface2-browser')
+ZOOM_FILE = os.path.join(DATA, 'zoom')
+# ad and tracker blocking: rules built by make-adblock.py from public filter lists
+ADBLOCK_RULES = '/usr/local/share/surface2-browser/adblock.json'
+ADBLOCK_OFF_FILE = os.path.join(DATA, 'adblock-off')
+# YouTube's own player is too heavy for this CPU inside a page (its scripts keep the main thread
+# busy and the picture reaches a few frames per second), so a video picked on youtube.com is
+# handed to the native player: mpv with H.264 <= 720p through the Xv overlay plays it smoothly.
+# SURFACE2_BROWSER_YT chooses how:
+#   embed (default)  the YouTube page stays, its own player is switched off (ytembed/page.js) and
+#                    mpv draws in its place, following the page; 1080p, full screen from mpv's bar
+#   external         the video opens in a separate full-screen player and the page goes back
+#   page             YouTube's own player (stalls at 720p and above on this tablet)
+YT_PLAYER = '/usr/local/bin/surface2-youtube'
+YT_SHARE = '/usr/local/share/surface2-browser/ytembed'
+YT_MODE = os.environ.get('SURFACE2_BROWSER_YT', 'embed')
+YT_VIDEO = re.compile(r'^https?://(?:(?:www|m)\.)?youtube\.com/(?:watch\?(?:[^#]*&)?v=|shorts/|live/)([\w-]{11})'
+                      r'|^https?://youtu\.be/([\w-]{11})')
+
+UA_PRESETS = {
+    'default': None,
+    'desktop': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) '
+               'Version/18.0 Safari/605.1.15',
+    'tablet': 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) '
+              'Version/18.0 Mobile/15E148 Safari/604.1',
+}
+UA_DEFAULT = 'tablet'
+
+CSS = b"""
+.s2bar button { min-width: 56px; min-height: 52px; padding: 0 6px; }
+.s2bar entry { min-height: 52px; font-size: 17px; }
+.s2tab { font-size: 14px; }
+.s2tab button { min-width: 40px; min-height: 40px; padding: 0; }
+notebook tab { padding: 2px 6px; }
+.s2status { font-size: 13px; padding: 2px 10px; }
+"""
+
+
+def to_uri(text):
+    text = text.strip()
+    if not text:
+        return None
+    if '://' in text or text.startswith(('about:', 'file:', 'data:')):
+        return text
+    if os.path.exists(text):
+        return GLib.filename_to_uri(os.path.abspath(text), None)
+    host = text.split('/')[0]
+    if ' ' not in text and ('.' in host or host.startswith('localhost')):
+        return 'https://' + text
+    return SEARCH + GLib.uri_escape_string(text, None, True)
+
+
+_bus = None
+
+
+def keyboard(method):
+    """Ask the on-screen keyboard (onboard) to show or hide; quietly does nothing without it."""
+    global _bus
+    try:
+        if _bus is None:
+            _bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        _bus.call('org.onboard.Onboard', '/org/onboard/Onboard/Keyboard',
+                  'org.onboard.Onboard.Keyboard', method, None, None,
+                  Gio.DBusCallFlags.NONE, 500, None, None, None)
+    except (GLib.Error, AttributeError):
+        pass
+
+
+def die_with_parent():
+    # the player holds the only Xv port: it must not outlive a browser that was killed
+    import ctypes, signal
+    # (SIGKILL: an mpv whose window is already gone was seen to ignore SIGTERM)
+    ctypes.CDLL(None).prctl(1, signal.SIGKILL)      # PR_SET_PDEATHSIG
+
+
+class YtEmbed:
+    """mpv in a child window of the browser, placed over the rectangle the page reports."""
+
+    def __init__(self, win):
+        self.win = win
+        self.proc = None
+        self.sock = None
+        self.pending = []
+        self.buf = b''
+        self.outer = self.inner = None
+        self.view = None        # the tab whose video is playing
+        self.vid = None
+        self.rect = None        # (x, y, w, h, page width) in page units, from page.js
+        self.full = False
+        self.hidden_pause = False
+        self.path = os.path.join(GLib.get_user_runtime_dir(), 'surface2-browser-mpv-%d.sock' % os.getpid())
+
+    # -- windows: "outer" clips (the player may be partly scrolled out), mpv draws into "inner"
+    def windows(self):
+        if self.outer is None:
+            def make(parent):
+                a = Gdk.WindowAttr()
+                a.window_type = Gdk.WindowType.CHILD
+                a.wclass = Gdk.WindowWindowClass.INPUT_OUTPUT
+                a.x = a.y = 0
+                a.width = a.height = 16
+                a.event_mask = 0
+                w = Gdk.Window.new(parent, a, Gdk.WindowAttributesType.X | Gdk.WindowAttributesType.Y)
+                w.ensure_native()
+                w.set_background_rgba(Gdk.RGBA(0, 0, 0, 1))
+                return w
+            self.outer = make(self.win.get_window())
+            self.inner = make(self.outer)
+            self.inner.show()
+        return self.inner
+
+    def start(self):
+        if self.proc is not None and self.proc.poll() is None:
+            return
+        self.drop_socket()
+        xid = GdkX11.X11Window.get_xid(self.windows())
+        Gdk.flush()
+        try:
+            os.unlink(self.path)
+        except OSError:
+            pass
+        log = open(os.path.join(CACHE, 'mpv-embed.log'), 'w') if os.path.isdir(CACHE) else subprocess.DEVNULL
+        self.proc = subprocess.Popen(
+            ['mpv', '--config-dir=' + YT_SHARE, '--wid=%d' % xid, '--input-ipc-server=' + self.path,
+             '--msg-level=all=warn,cplayer=info,ytdl_hook=info,s2_hfr=info'],
+            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, preexec_fn=die_with_parent)
+        self.tries = 0
+        GLib.timeout_add(100, self.connect)
+
+    def connect(self):
+        if self.proc is None or self.proc.poll() is not None:
+            return False
+        try:
+            s = socket.socket(socket.AF_UNIX)
+            s.connect(self.path)
+        except OSError:
+            self.tries += 1
+            return self.tries < 100
+        s.setblocking(False)
+        self.sock = s
+        self.watch = GLib.io_add_watch(s.fileno(), GLib.IO_IN | GLib.IO_HUP, self.on_data)
+        self.send('observe_property', 1, 'fullscreen')
+        for c in self.pending:
+            self.send(*c)
+        self.pending = []
+        return False
+
+    def drop_socket(self):
+        if self.sock is not None:
+            GLib.source_remove(self.watch)
+            self.sock.close()
+            self.sock = None
+        self.buf = b''
+
+    def send(self, *command):
+        if self.sock is None:
+            self.pending.append(command)
+            return
+        try:
+            self.sock.send((json.dumps({'command': list(command)}) + '\n').encode())
+        except OSError:
+            pass
+
+    def on_data(self, fd, cond):
+        try:
+            data = self.sock.recv(65536)
+        except BlockingIOError:
+            return True
+        except OSError:
+            data = b''
+        if not data:
+            # the player is gone (crash): the next video starts a new one
+            self.drop_socket()
+            self.set_full(False)
+            self.place()
+            return False
+        self.buf += data
+        *lines, self.buf = self.buf.split(b'\n')
+        for line in lines:
+            try:
+                m = json.loads(line)
+            except ValueError:
+                continue
+            if m.get('event') == 'property-change' and m.get('name') == 'fullscreen':
+                self.set_full(bool(m.get('data')))
+            elif m.get('event') == 'file-loaded':
+                self.loaded_at = GLib.get_monotonic_time()
+        return True
+
+    # -- what plays
+    def load(self, view, vid):
+        if self.vid == vid and self.view is view and self.proc is not None and self.proc.poll() is None:
+            return
+        self.start()
+        self.view, self.vid = view, vid
+        self.rect = None
+        self.hidden_pause = False
+        self.send('loadfile', 'https://www.youtube.com/watch?v=' + vid, 'replace')
+        # The film is held until the page around it has calmed down: while YouTube's scripts
+        # load they take the cores the decoder needs (60-100 dropped frames in the first 20 s
+        # of film otherwise).  At most 12 s after the film itself is ready.
+        self.send('set_property', 'pause', True)
+        self.send('show-text', 'Wczytywanie filmu…', 60000)
+        self.calm = False
+        self.loaded_at = None
+        self.asked_at = GLib.get_monotonic_time()
+        GLib.timeout_add(500, self.release, view, vid)
+        self.place()
+        for delay in (0, 1500, 4000, 10000):
+            GLib.timeout_add(delay, self.yield_cpu)
+
+    def release(self, view, vid):
+        if self.view is not view or self.vid != vid:
+            return False
+        now = GLib.get_monotonic_time()
+        if not self.calm and now - self.asked_at < 60e6 and (self.loaded_at is None or now - self.loaded_at < 12e6):
+            return True
+        self.send('set_property', 'pause', False)
+        self.send('show-text', '', 1)
+        return False
+
+    def yield_cpu(self):
+        # While YouTube's scripts load, the page processes and the decoder fight for the four
+        # cores and the film loses frames (93 dropped in its first minute; 36 with this).  The
+        # page processes get a lower priority; with nothing else running they lose nothing.
+        me = os.getpid()
+        for d in os.listdir('/proc'):
+            if not d.isdigit():
+                continue
+            try:
+                st = open('/proc/%s/stat' % d).read()
+                if not st[st.index('(') + 1:].startswith('WebKitWebProc') or int(st[st.rindex(')') + 2:].split()[1]) != me:
+                    continue
+                for t in os.listdir('/proc/%s/task' % d):
+                    if os.getpriority(os.PRIO_PROCESS, int(t)) < 10:
+                        os.setpriority(os.PRIO_PROCESS, int(t), 10)
+            except (OSError, ValueError):
+                pass
+        return False
+
+    def stop(self, view=None):
+        if view is not None and view is not self.view:
+            return
+        if self.vid is not None:
+            self.send('stop')
+        self.view = self.vid = self.rect = None
+        self.set_full(False)
+        self.place()
+
+    def set_rect(self, view, rect):
+        if view is self.view:
+            self.rect = rect
+            self.place()
+
+    def set_full(self, full):
+        if full == self.full:
+            return
+        self.full = full
+        if full:
+            self.win.set_chrome(False)
+            self.win.fullscreen()
+            # an unmapped page stops rendering; under a full-screen film it would only cost time
+            self.win.tabs.hide()
+        else:
+            self.win.tabs.show()
+            self.win.unfullscreen()
+            self.win.set_chrome(True)
+            self.send('set_property', 'fullscreen', False)
+        self.place()
+        # once more when the window manager has resized the window
+        GLib.timeout_add(400, lambda: self.place() and False)
+
+    def place(self):
+        if self.outer is None:
+            return
+        view = self.view
+        alive = self.proc is not None and self.proc.poll() is None
+        shown = alive and self.vid is not None and view is self.win.view() and (self.full or view.get_mapped())
+        box = None
+        if shown and self.full:
+            top = self.win.get_window()
+            box = (0, 0, top.get_width(), top.get_height())
+            clip = box
+        elif shown and self.rect:
+            a = view.get_allocation()
+            origin = view.translate_coordinates(self.win, 0, 0)
+            x, y, w, h, page_w = self.rect
+            if origin and page_w > 0:
+                k = a.width / page_w
+                box = (origin[0] + round(x * k), origin[1] + round(y * k), max(16, round(w * k)), max(16, round(h * k)))
+                x0, y0 = max(box[0], origin[0]), max(box[1], origin[1])
+                x1 = min(box[0] + box[2], origin[0] + a.width)
+                y1 = min(box[1] + box[3], origin[1] + a.height)
+                clip = (x0, y0, x1 - x0, y1 - y0)
+                if clip[2] < 8 or clip[3] < 8:
+                    box = None
+        if box is None:
+            self.outer.hide()
+            # a video nobody sees (other tab, scrolled away is fine) should not keep playing in another tab
+            if alive and self.vid is not None and view is not None and view is not self.win.view() and not self.hidden_pause:
+                self.hidden_pause = True
+                self.send('set_property', 'pause', True)
+            return
+        if self.hidden_pause:
+            # paused only because its tab was not in front
+            self.hidden_pause = False
+            self.send('set_property', 'pause', False)
+        self.inner.move_resize(box[0] - clip[0], box[1] - clip[1], box[2], box[3])
+        self.outer.move_resize(*clip)
+        self.outer.show()
+        self.outer.raise_()
+
+    def quit(self):
+        if self.proc is not None and self.proc.poll() is None:
+            self.proc.terminate()
+        self.drop_socket()
+        try:
+            os.unlink(self.path)
+        except OSError:
+            pass
+
+
+class Browser(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title='Przeglądarka')
+        self.set_default_size(1500, 950)
+        self.set_icon_name('web-browser')
+        self.zoom = 1.0
+        try:
+            self.zoom = min(3.0, max(0.5, float(open(ZOOM_FILE).read())))
+        except (OSError, ValueError):
+            pass
+
+        os.makedirs(DATA, exist_ok=True)
+        manager = WebKit2.WebsiteDataManager(base_data_directory=DATA, base_cache_directory=CACHE)
+        self.context = WebKit2.WebContext.new_with_website_data_manager(manager)
+        manager.get_cookie_manager().set_persistent_storage(
+            os.path.join(DATA, 'cookies.sqlite'), WebKit2.CookiePersistentStorage.SQLITE)
+        self.context.connect('download-started', self.on_download)
+        self.content = WebKit2.UserContentManager()
+        self.filter = None
+        self.adblock = not os.path.exists(ADBLOCK_OFF_FILE) and os.environ.get('SURFACE2_BROWSER_ADBLOCK') != '0'
+        self.embed = None
+        if YT_MODE == 'embed' and os.path.exists(YT_SHARE + '/page.js') and GLib.find_program_in_path('mpv'):
+            self.embed = YtEmbed(self)
+            self.content.add_script(WebKit2.UserScript.new(
+                open(YT_SHARE + '/page.js').read(), WebKit2.UserContentInjectedFrames.TOP_FRAME,
+                WebKit2.UserScriptInjectionTime.START,
+                # not music.youtube.com: its player is sound only and works in the page
+                ['*://www.youtube.com/*', '*://m.youtube.com/*', '*://youtube.com/*'], None))
+            self.content.register_script_message_handler('s2yt')
+            self.content.connect('script-message-received::s2yt', self.on_yt_rect)
+            self.connect('destroy', lambda w: self.embed.quit())
+            self.connect('size-allocate', lambda w, a: GLib.idle_add(lambda: self.embed.place() and False) and None)
+        self.yt_external = self.embed is None and YT_MODE != 'page' and os.access(YT_PLAYER, os.X_OK)
+        self.player = None
+        self.player_id = None
+
+        self.settings = WebKit2.Settings()
+        self.settings.set_enable_smooth_scrolling(True)
+        self.settings.set_enable_developer_extras(False)
+        # WebGL here would need ES 3.0 features; pages fall back to 2D canvases without it
+        self.settings.set_enable_webgl(False)
+        # On ARM WebKit says "Linux armv7l" and sites answer with their phone layout (onet.pl:
+        # a 630 px column on a 1920 px screen).  As an iPad it gets onet.pl in full width and
+        # the light, touch-friendly YouTube; as a desktop Safari YouTube loaded half and its
+        # video never started.  SURFACE2_BROWSER_UA = tablet | desktop | default, or a whole
+        # user-agent string.
+        ua = os.environ.get('SURFACE2_BROWSER_UA', UA_DEFAULT)
+        ua = UA_PRESETS.get(ua, ua)
+        if ua:
+            self.settings.set_user_agent(ua)
+        if MODE == 'GPU':
+            self.settings.set_hardware_acceleration_policy(WebKit2.HardwareAccelerationPolicy.ALWAYS)
+        else:
+            self.settings.set_hardware_acceleration_policy(WebKit2.HardwareAccelerationPolicy.NEVER)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.add(box)
+
+        self.bar = Gtk.Box(spacing=4, margin=4)
+        self.bar.get_style_context().add_class('s2bar')
+        box.pack_start(self.bar, False, False, 0)
+
+        def button(icon, tip, handler):
+            b = Gtk.Button.new_from_icon_name(icon, Gtk.IconSize.LARGE_TOOLBAR)
+            b.set_tooltip_text(tip)
+            b.set_can_focus(False)
+            b.connect('clicked', handler)
+            self.bar.pack_start(b, False, False, 0)
+            return b
+
+        self.back = button('go-previous-symbolic', 'Wstecz', lambda b: self.view().go_back())
+        self.forward = button('go-next-symbolic', 'Dalej', lambda b: self.view().go_forward())
+        self.reload = button('view-refresh-symbolic', 'Odśwież / zatrzymaj', self.on_reload)
+        button('go-home-symbolic', 'Strona startowa', lambda b: self.view().load_uri(HOME_URL))
+
+        self.entry = Gtk.Entry(placeholder_text='Adres lub szukane słowa')
+        self.entry.set_input_purpose(Gtk.InputPurpose.URL)
+        self.entry.connect('activate', self.on_entry)
+        self.entry.connect('focus-in-event', self.on_entry_focus)
+        self.entry.connect('button-release-event', self.on_entry_tap)
+        self.bar.pack_start(self.entry, True, True, 0)
+
+        button('input-keyboard-symbolic', 'Klawiatura ekranowa', lambda b: keyboard('ToggleVisible'))
+        button('zoom-out-symbolic', 'Pomniejsz', lambda b: self.set_zoom(self.zoom / 1.1))
+        button('zoom-in-symbolic', 'Powiększ', lambda b: self.set_zoom(self.zoom * 1.1))
+        self.shield = button('security-high-symbolic', 'Blokowanie reklam', self.on_shield)
+        button('tab-new-symbolic', 'Nowa karta', lambda b: self.new_tab(HOME_URL))
+
+        self.tabs = Gtk.Notebook(scrollable=True, show_border=False)
+        self.tabs.connect('switch-page', self.on_switch)
+        box.pack_start(self.tabs, True, True, 0)
+
+        self.status = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
+        self.status.get_style_context().add_class('s2status')
+        box.pack_start(self.status, False, False, 0)
+        self.note('Rysowanie: ' + ('układ graficzny (GPU)' if MODE == 'GPU' else 'procesor'))
+        self.load_filter()
+
+    # ---- ad blocking
+    def load_filter(self):
+        self.shield.set_sensitive(False)
+        try:
+            ident = 'adblock-%d' % os.stat(ADBLOCK_RULES).st_mtime
+        except OSError:
+            self.shield.hide()
+            self.shield.set_no_show_all(True)
+            return
+        store = WebKit2.UserContentFilterStore(path=os.path.join(CACHE, 'filters'))
+
+        def ready(f):
+            self.filter = f
+            self.shield.set_sensitive(True)
+            self.apply_filter()
+
+        def saved(st, res):
+            try:
+                ready(st.save_finish(res))
+            except GLib.Error as e:
+                print('adblock: rules rejected:', e.message, file=sys.stderr, flush=True)
+
+        def loaded(st, res):
+            try:
+                ready(st.load_finish(res))
+            except GLib.Error:       # not compiled yet (first start or new rules): takes a few seconds, once
+                st.fetch_identifiers(None, forget, None)
+                st.save_from_file(ident, Gio.File.new_for_path(ADBLOCK_RULES), None, saved)
+
+        def forget(st, res, _):
+            for old in st.fetch_identifiers_finish(res):
+                if old != ident:
+                    st.remove(old, None, None)
+
+        store.load(ident, None, loaded)
+
+    def apply_filter(self):
+        self.content.remove_all_filters()
+        if self.adblock and self.filter is not None:
+            self.content.add_filter(self.filter)
+        self.shield.set_image(Gtk.Image.new_from_icon_name(
+            'security-high-symbolic' if self.adblock else 'security-low-symbolic', Gtk.IconSize.LARGE_TOOLBAR))
+        self.shield.set_tooltip_text('Blokowanie reklam: ' + ('włączone' if self.adblock else 'wyłączone'))
+
+    def on_shield(self, button):
+        self.adblock = not self.adblock
+        try:
+            if self.adblock:
+                os.unlink(ADBLOCK_OFF_FILE)
+            else:
+                open(ADBLOCK_OFF_FILE, 'w').close()
+        except OSError:
+            pass
+        self.apply_filter()
+        self.note('Blokowanie reklam ' + ('włączone' if self.adblock else 'wyłączone'))
+        if self.view():
+            self.view().reload()
+
+    # ---- tabs
+    def view(self):
+        return self.tabs.get_nth_page(self.tabs.get_current_page())
+
+    def new_tab(self, uri=None, related=None, switch=True):
+        if related is not None:
+            view = WebKit2.WebView.new_with_related_view(related)
+        else:
+            view = WebKit2.WebView(web_context=self.context, user_content_manager=self.content)
+        view.set_settings(self.settings)
+        view.set_zoom_level(self.zoom)
+
+        label = Gtk.Label(label='Nowa karta', width_chars=18, max_width_chars=18,
+                          ellipsize=Pango.EllipsizeMode.END, xalign=0)
+        close = Gtk.Button.new_from_icon_name('window-close-symbolic', Gtk.IconSize.MENU)
+        close.set_relief(Gtk.ReliefStyle.NONE)
+        close.set_can_focus(False)
+        close.connect('clicked', lambda b: self.close_tab(view))
+        head = Gtk.Box(spacing=4)
+        head.get_style_context().add_class('s2tab')
+        head.pack_start(label, True, True, 0)
+        head.pack_start(close, False, False, 0)
+        head.show_all()
+
+        view.connect('notify::title', lambda v, p: label.set_text(v.get_title() or 'Nowa karta'))
+        view.connect('notify::uri', lambda v, p: self.sync(v))
+        view.connect('notify::uri', self.on_uri)
+        view.connect('notify::estimated-load-progress', lambda v, p: self.sync(v))
+        view.connect('load-changed', lambda v, e: self.sync(v))
+        view.connect('load-failed', self.on_failed)
+        view.connect('create', lambda v, action: self.new_tab(related=v))
+        view.connect('close', lambda v: self.close_tab(v))
+        view.connect('enter-fullscreen', lambda v: self.set_chrome(False))
+        view.connect('leave-fullscreen', lambda v: self.set_chrome(True))
+        view.connect('mouse-target-changed', self.on_target)
+        view.connect('web-process-terminated', self.on_crash)
+        view.connect('decide-policy', self.on_policy)
+
+        n = self.tabs.append_page(view, head)
+        self.tabs.set_tab_reorderable(view, True)
+        self.tabs.child_set_property(view, 'tab-expand', False)
+        view.show()
+        if switch:
+            self.tabs.set_current_page(n)
+        if uri:
+            view.load_uri(uri)
+            # keep the address field (and with it the on-screen keyboard) out of the way
+            GLib.idle_add(lambda: view.grab_focus() and False)
+        return view
+
+    def close_tab(self, view):
+        n = self.tabs.page_num(view)
+        if n < 0:
+            return
+        if self.embed:
+            self.embed.stop(view)
+        self.tabs.remove_page(n)
+        view.destroy()
+        if self.tabs.get_n_pages() == 0:
+            self.close()
+
+    def on_switch(self, tabs, view, n):
+        self.sync(view, force=True)
+        if self.embed:
+            GLib.idle_add(lambda: self.embed.place() and False)
+
+    def sync(self, view, force=False):
+        if not force and view is not self.view():
+            return
+        if not self.entry.is_focus():
+            self.entry.set_text(view.get_uri() or '')
+        self.back.set_sensitive(view.can_go_back())
+        self.forward.set_sensitive(view.can_go_forward())
+        loading = view.is_loading()
+        self.reload.get_image().set_from_icon_name(
+            'process-stop-symbolic' if loading else 'view-refresh-symbolic', Gtk.IconSize.LARGE_TOOLBAR)
+        self.entry.set_progress_fraction(view.get_estimated_load_progress() if loading else 0)
+        self.set_title((view.get_title() or 'Przeglądarka') + ' — Przeglądarka')
+
+    # ---- toolbar
+    def on_reload(self, button):
+        v = self.view()
+        v.stop_loading() if v.is_loading() else v.reload()
+
+    def on_entry(self, entry):
+        uri = to_uri(entry.get_text())
+        if uri:
+            self.view().load_uri(uri)
+            self.view().grab_focus()
+            keyboard('Hide')
+
+    def on_entry_focus(self, entry, event):
+        GLib.idle_add(entry.select_region, 0, -1)
+        return False
+
+    def on_entry_tap(self, entry, event):
+        # only a touch brings the keyboard up: focus also moves by itself
+        # (a new tab, the window coming to the front)
+        keyboard('Show')
+        return False
+
+    def set_zoom(self, zoom):
+        self.zoom = min(3.0, max(0.5, zoom))
+        for i in range(self.tabs.get_n_pages()):
+            self.tabs.get_nth_page(i).set_zoom_level(self.zoom)
+        try:
+            open(ZOOM_FILE, 'w').write('%.3f' % self.zoom)
+        except OSError:
+            pass
+        self.note('Powiększenie %d%%' % round(self.zoom * 100))
+
+    def set_chrome(self, visible):
+        self.bar.set_visible(visible)
+        self.status.set_visible(visible)
+        self.tabs.set_show_tabs(visible)
+        return False
+
+    def note(self, text):
+        self.status.set_text(text)
+
+    # ---- page events
+    def on_target(self, view, hit, modifiers):
+        if view is self.view():
+            self.note(hit.get_link_uri() if hit.context_is_link() else '')
+
+    def on_failed(self, view, event, uri, error):
+        if not error.matches(WebKit2.NetworkError.quark(), WebKit2.NetworkError.CANCELLED):
+            self.note('Nie udało się wczytać: ' + error.message)
+        return False
+
+    def on_crash(self, view, reason):
+        print('CRASH: page process terminated (%s) on %s' % (reason.value_nick, view.get_uri()),
+              file=sys.stderr, flush=True)
+        # once, by itself: the engine's own crashes on this CPU are mostly one-off
+        now = GLib.get_monotonic_time()
+        if now - getattr(view, 's2_last_crash', -10**12) > 60 * 1000000:
+            view.s2_last_crash = now
+            self.note('Proces strony zakończył działanie — wczytuję ponownie.')
+            GLib.timeout_add(500, lambda: view.reload() and False)
+            return
+        self.note('Proces strony znów zakończył działanie — odśwież kartę. '
+                  'Jeśli to się powtarza, uruchom: surface2-browser --software')
+
+    # ---- YouTube videos go to the native player
+    def youtube_id(self, uri):
+        m = YT_VIDEO.match(uri or '') if self.yt_external else None
+        return (m.group(1) or m.group(2)) if m else None
+
+    def play_external(self, vid):
+        if self.player is not None and self.player.poll() is None:
+            if self.player_id == vid:
+                return
+            self.player.terminate()
+        self.player_id = vid
+        self.player = subprocess.Popen([YT_PLAYER, 'https://www.youtube.com/watch?v=' + vid],
+                                       stdin=subprocess.DEVNULL, start_new_session=True)
+        self.note('Film otwiera się w odtwarzaczu — to potrwa kilka sekund')
+
+    def on_uri(self, view, param):
+        # youtube.com is a single-page application: picking a video changes the address without a navigation
+        if self.embed:
+            m = YT_VIDEO.match(view.get_uri() or '')
+            if m:
+                self.embed.load(view, m.group(1) or m.group(2))
+            else:
+                self.embed.stop(view)
+            return
+        vid = self.youtube_id(view.get_uri())
+        if not vid:
+            return
+        view.evaluate_javascript("document.querySelectorAll('video').forEach(function(v){v.pause();});",
+                                 -1, None, None, None, None, None)
+        if view.can_go_back():
+            view.go_back()
+        else:
+            view.load_uri('about:blank')
+        self.play_external(vid)
+
+    def on_yt_rect(self, manager, result):
+        # "address\nx y w h | none\npage-width page-height" from ytembed/page.js, sent by the visible tab only
+        view = self.view()
+        try:
+            href, rect, size, state = result.get_js_value().to_string().split('\n')
+            rect = None if rect == 'none' else tuple(float(v) for v in rect.split()) + (float(size.split()[0]),)
+        except ValueError:
+            return
+        if rect is not None and len(rect) != 5:
+            return
+        if view is self.embed.view and state == 'calm':
+            self.embed.calm = True
+        self.embed.set_rect(view, rect)
+
+    def on_policy(self, view, decision, kind):
+        if kind in (WebKit2.PolicyDecisionType.NAVIGATION_ACTION, WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION):
+            action = decision.get_navigation_action()
+            vid = self.youtube_id(action.get_request().get_uri())
+            if vid:
+                decision.ignore()
+                self.play_external(vid)
+                return True
+        if kind == WebKit2.PolicyDecisionType.RESPONSE and not decision.is_mime_type_supported():
+            decision.download()
+            return True
+        return False
+
+    def on_download(self, context, download):
+        folder = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) or GLib.get_home_dir()
+
+        def destination(d, name):
+            base, ext = os.path.splitext(os.path.basename(name) or 'plik')
+            path, n = os.path.join(folder, base + ext), 1
+            while os.path.exists(path):
+                path = os.path.join(folder, '%s (%d)%s' % (base, n, ext))
+                n += 1
+            d.set_destination(GLib.filename_to_uri(path, None))
+            self.note('Pobieranie: ' + path)
+            return True
+
+        download.connect('decide-destination', destination)
+        download.connect('finished', lambda d: self.note('Pobrano: ' + GLib.filename_from_uri(d.get_destination())[0]))
+        download.connect('failed', lambda d, e: self.note('Pobieranie nieudane: ' + e.message))
+
+
+class App(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id='pl.surface2.Browser',
+                         flags=Gio.ApplicationFlags.HANDLES_OPEN)
+        self.window = None
+
+    def ensure(self):
+        if self.window is None:
+            provider = Gtk.CssProvider()
+            provider.load_from_data(CSS)
+            Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
+                                                     Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            self.window = Browser(self)
+            self.window.maximize()
+            self.window.show_all()
+        return self.window
+
+    def do_activate(self):
+        new = self.window is None
+        w = self.ensure()
+        if new or w.tabs.get_n_pages() == 0:
+            w.new_tab(HOME_URL)
+        w.present()
+
+    def do_open(self, files, n, hint):
+        w = self.ensure()
+        for f in files:
+            w.new_tab(to_uri(f.get_uri() if f.get_uri_scheme() else f.get_path()))
+        w.present()
+
+
+if __name__ == '__main__':
+    # plain words on the command line are a search, not files
+    args = [sys.argv[0]] + [to_uri(a) or a for a in sys.argv[1:]]
+    sys.exit(App().run(args))

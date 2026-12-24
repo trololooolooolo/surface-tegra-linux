@@ -23,13 +23,18 @@ placeholdery — podmień na własne:
 
 | Placeholder | Znaczenie |
 |---|---|
-| `user@laptop.lan` | konto i host laptopa będącego hostem USB (APX) |
-| `tablet.lan` | adres tabletu po wstaniu systemu (WiFi/eth) |
+| `user@laptop.lan`, `user@192.0.2.10` | konto i host laptopa będącego hostem USB (APX) |
+| `tablet.lan`, `surface2.lan` | tablet po wstaniu systemu (WiFi/eth) |
 | `vm.lan` / `wsl.lan` | maszyna sterująca / WSL na laptopie |
-| `host.lan`, `192.168.x.x` | inne adresy w LAN |
-| `$HOME/.ssh/id_surface` | klucz SSH do laptopa |
+| `host.lan`, `192.168.x.x`, `192.0.2.x`, `nas.example` | inne adresy/host w LAN |
+| `$HOME` / `/home/user`, `id_surface` | katalog domowy i klucz SSH |
 
-Większość skryptów respektuje zmienne środowiskowe (np. `LAPTOP`, `SSH_KEY`, `TABLET`).
+Dwa podprojekty były scrubowane osobno, stąd dwa style placeholderów (RT: nazwy
+`*.lan`; Surface 2: zakres dokumentacyjny `192.0.2.x` wg RFC 5737) — oba są
+fikcyjne. Większość skryptów respektuje zmienne środowiskowe (`LAPTOP`, `SSH_KEY`,
+`TABLET`). Co dokładnie wchodzi/nie wchodzi do części Surface 2 i dlaczego —
+patrz [`surface2-linux/PUBLISHING.md`](surface2-linux/PUBLISHING.md). Licencje:
+[`LICENSE`](LICENSE) (MIT dla kodu własnego; patche/DTS wg upstreamu, GPL-2.0/MIT/LGPL).
 
 ## Projekty społeczności (bazujemy na nich — nie wendorujemy ich tutaj)
 - Open-SurfaceRT — https://openrt.gitbook.io/open-surfacert/

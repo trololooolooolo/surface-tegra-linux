@@ -1,0 +1,14 @@
+[Unit]
+Description=Surface 2 as a Spotify Connect speaker (librespot)
+After=pipewire.service pipewire-pulse.service
+
+[Service]
+# No account data: the Spotify app on the phone finds "Surface 2" on the local network and
+# hands over the session (needs Premium). Sound goes through PipeWire's ALSA device.
+ExecStart=/usr/local/bin/librespot --name "Surface 2" --device-type tablet --bitrate 320 \
+    --backend alsa --device pipewire --initial-volume 80 --volume-ctrl linear --disable-audio-cache
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

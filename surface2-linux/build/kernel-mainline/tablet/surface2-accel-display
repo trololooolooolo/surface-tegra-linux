@@ -1,0 +1,14 @@
+#!/bin/sh
+# Kernel 7.4 "accel" variant: bring up the real display driver (tegra-drm + DSI panel) before X.
+# The 2D/3D engines must not be runtime-suspended: their power domain (HEG/TD) does not come
+# back usable on this board and every later job then times out after 1 s.
+grep -q "dtb=s2-mainline-accel.dtb" /proc/cmdline || exit 0
+for d in 54140000.gr2d 54180000.gr3d; do
+    echo on > /sys/devices/soc0/50000000.host1x/$d/power/control
+done
+M=/usr/local/lib/surface2-accel/$(uname -r)
+grep -q "^panel_samsung_ltl106hl02 " /proc/modules || insmod $M/panel-samsung-ltl106hl02.ko
+grep -q "^tegra_drm " /proc/modules || insmod $M/tegra-drm.ko
+i=0; while [ $i -lt 50 ] && ! ls /sys/class/drm/ | grep -q "DSI"; do i=$((i+1)); sleep 0.1; done
+udevadm settle -t 5
+exit 0

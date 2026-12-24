@@ -22,6 +22,12 @@ isobuild/
 sdcard/
 rootfs/
 out/
+work/
+downloads/
+publish-export/
+bootchain/
+kernel-payload/
+debian-usb/
 
 # Klony cudzych projektów (referencja, nie wendorujemy)
 resources/fusee/

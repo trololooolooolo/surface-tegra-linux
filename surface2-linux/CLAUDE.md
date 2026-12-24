@@ -15,6 +15,25 @@ The project **pivoted on 2026-12-20**. `README.md`, `boot-method.md`, `build.md`
 
 `STATUS.md` (top section) is the source of truth for state; update it when state changes.
 
+## State as of 2026-12-22 (supersedes the kernel notes below)
+
+The tablet runs Ubuntu 26.04 + XFCE from eMMC on a **self-built mainline kernel 7.4-rc5 ("accel")**, not the pinned 5.17: `build/kernel-mainline/` (`build-accel.sh`, `dts/…-accel.dts`, `patches/`, `tablet/` services). Display is real `tegra-drm` loaded as a module before X (`surface2-accel-display.service`), X uses `xf86-video-opentegra` (EXA + Xv). Things that cost hours and are easy to break:
+
+- gr2d/gr3d must stay `power/control=on` (HEG domain does not come back → every 2D job times out); built-in tegra-drm hangs boot → keep it modular.
+- GPIO K6 is the touchscreen supply, not a panel reset (accel DTS). UART-D needs the `serial1` alias + `reset-names = "serial"` for `/dev/ttyTHS1`.
+- Bluetooth = Windows RT firmware `sd8797_uapsta_p215.bin` installed as the Wi-Fi firmware + `hciattach` (not `btattach`) via `surface2-bt.service`. Never reload `mwifiex_sdio` on a running system (probe -16, tablet drops off the network); change firmware only across a reboot with `surface2-fw-guard`.
+- `reboot` works on 7.4; on 5.17 it hangs. ESP keeps `boot-fast.efi` (7.4 simpledrm) and `boot-5.17.efi` as fallbacks; `kswitch try <file>` boots a kernel once.
+- VLC needs the `LD_PRELOAD` shim (`build/vlc-fix/`); the hardware H.264 decoder cannot do CABAC, software decode + Xv is the working path.
+- The installer is now a **golden capture of the tablet**: `build/07-build-golden-installer.sh` → `build/out/golden/initrd` (must stay < 420 MiB). Run `STAGE=pull` as the user and `sudo env STAGE=pack HOME=$HOME` for the rest; it is at 409 MiB, so anything new installed on the tablet needs a matching exclude (Chromium, WebKitGTK 6.0 and the build tools are already left out). Stages 03/04/05b still build the old 5.17 + Phosh system.
+- 3D: a patched grate Mesa (own fragment compiler for Tegra 4, GLES 2.0 only) lives in `/opt/grate` on the tablet; sources `downloads/grate/mesa`, patch/tests/notes in `build/grate3d/` (`sync.sh` builds and installs on the tablet and prints `BUILD-OK`; run `tests/run-t4.sh` after any compiler change). Chromium and GTK 4 need GLES 3.0 and cannot be accelerated; the accelerated browser is `build/browser/surface2-browser` (WebKitGTK 4.1); it must keep `Malloc=1` (WebKit's own allocator crashes the page process on this armhf system) and the iPad user agent. Video in it depends on two more things: the patched `libgstgl-1.0.so.0` in `/opt/grate/lib` (`build/gst-gl/`, must match the installed GStreamer version) and `v4l2slh264dec:NONE` (the hardware decoder yields green frames). Ad blocking rules come from `build/browser/make-adblock.py`. YouTube videos picked in the browser are handed to `surface2-youtube` (mpv + Xv); in-page playback is CPU-bound in YouTube's own scripts.
+- The tablet's `tegra-drm.ko` carries `patches/tegra_gem_ro_cached_mmap.py` (read-only GEM mmaps are CPU-cached; the grate driver syncs through the dma-buf before each read, `GRATE_NO_READ_MAP=1` turns it off). Previous module is `tegra-drm.ko.prev` next to it. Browser scroll is measured with `build/grate3d/tests/wheelbench.sh` (frames actually shown), not `wkbench.py`'s rAF figure. Battery: the charger can sit idle with AC online (unresolved) and logind powers off at 2 % — check capacity before long benchmark runs.
+- The X driver is a patched `xf86-video-opentegra` (source `~/src/xf86-video-opentegra` on the tablet, patch in `build/opentegra/`): its 3D composite path must accept Y-mirrored sources, because WebKitGTK presents every accelerated frame that way; without it Xorg composites each frame in software and browser scrolling halves. Changing it needs `sudo systemctl restart lightdm` (closes the user's session); `opentegra_drv.so.good` next to the module is the previous build. Profile with `build/opentegra/gsample.sh` (no `perf` for armhf).
+- Browser frames go to X as GPU buffers: the X driver has a minimal DRI3 (`build/opentegra/add-dri3.py`, test `t-dri3.c`) and the browser's window process preloads `s2present.so` (`build/browser/s2present/`). `/opt/grate/env` sets `LIBGL_DRI3_DISABLE=1` so Mesa clients stay on DRI2. An Xorg crash leaves the tablet at the greeter: `sudo systemctl restart lightdm` logs the user back in.
+- YouTube in the browser is mpv embedded in the page (`build/browser/ytembed/`, class `YtEmbed` in `surface2-browser`): `page.js` switches the page's own player off, pauses endless animations and reports the player rectangle; mpv (Xv, HLS avc1 ≤1080p) draws in a child window there. 1080p25/30 plays with 0 dropped frames, 50/60 fps films are decoded with `skipframe=nonref` (`scripts/s2-hfr.lua`) because full 1080p60 decoding exceeds the CPU. There is one Xv port: a stale mpv blocks every later player. Measure with `build/browser/tests/ytembed-bench.sh`; screenshots (`build/grate3d/tests/shot.py`, 24-bit xwd) show the overlay as magenta.
+- Charging: `surface2-charge-keeper` (`build/charger/`) logs the charger registers plus adapter voltage/current to `/var/log/surface2-charger.log`; stalls on AC are unexplained, look for `DRAIN on AC` there.
+- GPU buffers come from CMA: the kernel must be built with `./build-accel.sh "--set-val CMA_SIZE_MBYTES 256" "--module DRM_PANEL_SAMSUNG_LTL106HL02"` (without the second argument the panel driver silently becomes built-in). `/tmp` on the tablet is wiped by a reboot; never `pkill -f` with a pattern that is in your own ssh command line.
+- The tablet is reached as `surface@surface2.lan` (same SSH key); many steps need the user to power-cycle it by hand, so batch risky tests.
+
 ## Hard constraints
 
 - **Surface 2 ≠ Surface RT.** APX PID `0955:7335` (T114) vs `0955:7130` (Tegra 3). A T114 payload must never be sent to `7130` and vice versa. RCM combo on Surface 2 is Power + Volume-**UP**. `boot-surface2.sh` enforces the PID check; preserve that guard in anything that talks to APX.
@@ -22,12 +41,12 @@ The project **pivoted on 2026-12-20**. `README.md`, `boot-method.md`, `build.md`
 - **Use the golden DTB**: `resources/surface2-revival/boot/tegra114-microsoft-surface-2.dtb` (22487 B; generator `scripts/build_golden_dtb.py`). The other DTBs (`resources/kernel/*.dtb`, the one inside the boot-chain zip, Open-RT's 2024-09-30 one) cause a black screen or IRQ storm.
 - **USB installer must be two-tier**: `initrd.gz` < 50 MB, with `rootfs.tar.gz` / `boot.tar.gz` as separate files on the FAT32 stick. Monolithic images hang the Surface 2 UEFI for minutes (slow USB 2.0 reads).
 - **Type Cover on this unit is physically dead** — an on-screen keyboard is mandatory in any UI.
-- Installing to eMMC wipes Windows RT. Nothing is written to the device without the user's explicit decision. Recovery image: `$HOME/surfacert/Surface2_BMR_60.2.19.0.zip`.
+- Installing to eMMC wipes Windows RT. Nothing is written to the device without the user's explicit decision. Recovery image: `/home/user/surfacert/Surface2_BMR_60.2.19.0.zip`.
 - Required runtime fixes (WiFi `surface-wifi.service` replacing the stock `wpa_supplicant` unit, `mlan0` power-save off, HDMI PHY calibration, `RebootWatchdogSec=5s`) are documented in `resources/surface2-revival/README.md` §2 and §5.
 
 ## Topology
 
-This machine is a VM with no USB access to the tablet. The Surface 2 is cabled to a laptop (`ubuntu@laptop.lan`, key `~/.ssh/id_surface`), which is the USB host; `boot-surface2.sh` drives it over SSH. The sibling project `$HOME/surfacert` (Surface RT) holds shared firmware/recovery files and is the model several scripts here were derived from.
+This machine is a VM with no USB access to the tablet. The Surface 2 is cabled to a laptop (`ubuntu@192.0.2.10`, key `~/.ssh/id_surface`), which is the USB host; `boot-surface2.sh` drives it over SSH. The sibling project `/home/user/surfacert` (Surface RT) holds shared firmware/recovery files and is the model several scripts here were derived from.
 
 ## Layout that matters
 

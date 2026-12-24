@@ -4,7 +4,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="${ROOT:-$HERE/rootfs}"
 KVER="5.17.0-rc4-next-20220217-g21d89a4d51a7"
-SSH_PUBKEY="${SSH_PUBKEY:-$HOME/.ssh/id_surface.pub}"
+SSH_PUBKEY="${SSH_PUBKEY:-/home/user/.ssh/id_surface.pub}"
 USERNAME=surface; PIN="${PIN:-1234}"
 
 # kernel modules + Marvell firmware (must match the rc4 boot.efi installed on the ESP)
@@ -28,7 +28,7 @@ F
 mkdir -p "$ROOT/boot/efi"
 echo surface2 > "$ROOT/etc/hostname"
 printf '127.0.0.1 localhost\n127.0.1.1 surface2\n::1 localhost ip6-localhost ip6-loopback\n' > "$ROOT/etc/hosts"
-printf '[zram0]\nzram-size = ram / 2\ncompression-algorithm = lz4\n' > "$ROOT/etc/systemd/zram-generator.conf"
+: > "$ROOT/etc/systemd/zram-generator.conf"   # kernel 5.17 here has no CONFIG_ZRAM: an empty file disables the generator (a zram0 job would hang forever)
 printf 'Surface 2 - Ubuntu \\r (\\l)   WiFi: \\4{mlan0}\n\n' > "$ROOT/etc/issue"
 
 systemd-nspawn -q --timezone=off --resolv-conf=off --bind-ro=/etc/resolv.conf:/run/systemd/resolve/stub-resolv.conf -D "$ROOT" --pipe /bin/bash -euxo pipefail -c "

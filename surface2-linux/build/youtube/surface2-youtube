@@ -1,0 +1,64 @@
+#!/bin/bash
+# YouTube without a browser: search (or paste a link) -> pick from a list -> mpv plays it.
+# mpv with H.264 through the Xv overlay plays 1080p smoothly (25/30 frames/s without a dropped
+# frame; 50/60 frames/s films are shown at ~24 by s2-hfr.lua, see build/browser/ytembed).
+# Usage: surface2-youtube [--audio] [search words | URL]
+# Video and audio are taken from the HLS (m3u8) variants: the plain https streams answer 403 at
+# random unless yt-dlp has a JavaScript runtime, and solving that on this CPU adds ~15 s to every start.
+AFMT='bestaudio[protocol^=m3u8]/bestaudio'
+FMT="bestvideo[vcodec^=avc1][height<=1080][protocol^=m3u8]+$AFMT/bestvideo[vcodec^=avc1][height<=1080]+$AFMT/best[vcodec^=avc1][height<=1080]/best[height<=1080]"
+HFR=/usr/local/share/surface2-browser/ytembed/scripts/s2-hfr.lua
+# --audio: music mode. Sound only (no video decode), and the pick starts YouTube's "mix" for that
+# track, so similar music keeps playing; the window shows the title and has the usual controls.
+AUDIO=
+[ "$1" = --audio ] && { AUDIO=1; shift; }
+play_audio() {
+	id=${1##*v=}; id=${id%%&*}
+	SOCK=${XDG_RUNTIME_DIR:-/tmp}/surface2-music.sock; rm -f "$SOCK"
+	# The picked track starts at once; meanwhile fetch YouTube's mix for it and queue the rest.
+	( yt-dlp --flat-playlist --playlist-end 30 --print id "https://www.youtube.com/watch?v=$id&list=RD$id" 2>/dev/null |
+	  grep -vx "$id" | python3 -c '
+import sys, socket, json, time
+ids = [l.strip() for l in sys.stdin if l.strip()]
+for _ in range(60):
+    try:
+        s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); break
+    except OSError: time.sleep(1)
+else: sys.exit(0)
+for i in ids:
+    s.send((json.dumps({"command": ["loadfile", "https://www.youtube.com/watch?v=" + i, "append"]}) + "\n").encode())
+time.sleep(1)' "$SOCK" ) &
+	exec mpv --vid=no --vo=x11 --fs=no --force-window=yes --geometry=1400x500 --osc=yes --input-ipc-server="$SOCK" \
+		--script-opts=ytdl_hook-ytdl_path=/usr/local/bin/yt-dlp,osc-visibility=always,osc-scalewindowed=2.5,osc-scalefullscreen=2.5 \
+		--ytdl-format="$AFMT/best" --title='Muzyka: ${media-title}' \
+		--osd-level=3 --osd-font-size=40 --osd-msg3='${media-title}\n${time-pos} / ${duration}    (${playlist-pos-1}/${playlist-count})' \
+		"https://www.youtube.com/watch?v=$id"
+}
+play() { exec mpv --fs --vo=xv ${HFR:+--script="$HFR"} --ytdl-format="$FMT" --script-opts=ytdl_hook-ytdl_path=/usr/local/bin/yt-dlp --osc=yes --force-window=immediate "$1"; }
+# Touch-sized dialogs: zenity is a GTK 4 app, so give it a private config dir with bigger rows
+# and fonts (does not touch the rest of the desktop).
+CSS=${XDG_RUNTIME_DIR:-/tmp}/surface2-youtube-gtk
+mkdir -p "$CSS/gtk-4.0"
+cat > "$CSS/gtk-4.0/gtk.css" <<'CSSEOF'
+window { font-size: 15pt; }
+columnview > listview > row > cell { padding-top: 7px; padding-bottom: 7px; }
+columnview > header > button { padding: 10px 6px; }
+entry { min-height: 64px; font-size: 18pt; }
+button { min-height: 72px; font-size: 17pt; }
+scrollbar slider { min-width: 28px; min-height: 28px; }
+CSSEOF
+zenity() { XDG_CONFIG_HOME="$CSS" command zenity "$@"; }
+Q="$*"
+while :; do
+	[ -n "$Q" ] || Q=$(zenity --entry --title="${AUDIO:+Muzyka z }YouTube" --width=1200 --text="${AUDIO:+Muzyka: }Szukaj na YouTube albo wklej link:") || exit 0
+	[ -n "$Q" ] || exit 0
+	case "$Q" in http*://*) [ -n "$AUDIO" ] && play_audio "$Q"; play "$Q";; esac
+	# the on-screen keyboard is not needed for picking from the list
+	dbus-send --type=method_call --dest=org.onboard.Onboard /org/onboard/Onboard/Keyboard org.onboard.Onboard.Keyboard.Hide 2>/dev/null
+	L=$( (yt-dlp --flat-playlist --print "%(id)s" --print "%(duration_string)s" --print "%(channel)s" --print "%(title)s" "ytsearch15:$Q" 2>/dev/null) |
+		zenity --list --title="${AUDIO:+Muzyka: }YouTube: $Q" --width=1800 --height=980 --text="Wybierz film (Anuluj = nowe wyszukiwanie)" \
+			--column=id --column="Czas" --column="Kanał" --column="Tytuł" --hide-column=1 --print-column=1 ) || { Q=; continue; }
+	[ -n "$L" ] && [ -n "$AUDIO" ] && play_audio "v=${L%%|*}"
+	[ -n "$L" ] && play "https://www.youtube.com/watch?v=${L%%|*}"
+	Q=
+done

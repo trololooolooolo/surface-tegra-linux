@@ -1,6 +1,6 @@
 # Surface 2 — Linux (Tegra 4 / tegra114)
 
-Pakiet przygotowujący uruchomienie Linuksa na **Microsoft Surface 2** (SoC NVIDIA **Tegra 4 / T114**, ARMv7 32-bit). System operacyjny rozwijany jest w tym katalogu (`$HOME/surface2-linux`). To jest czysty development nowego kodu/konfiguracji bootu — nic nie jest nadpisywane na urządzeniu bez wyraźnej decyzji (domyślna ścieżka ładuje U-Boot do RAM, zostawiając wewnętrzny system nietknięty).
+Pakiet przygotowujący uruchomienie Linuksa na **Microsoft Surface 2** (SoC NVIDIA **Tegra 4 / T114**, ARMv7 32-bit). System operacyjny rozwijany jest w tym katalogu (`/home/user/surface2-linux`). To jest czysty development nowego kodu/konfiguracji bootu — nic nie jest nadpisywane na urządzeniu bez wyraźnej decyzji (domyślna ścieżka ładuje U-Boot do RAM, zostawiając wewnętrzny system nietknięty).
 
 ## ⚠️ To NIE jest Surface RT
 

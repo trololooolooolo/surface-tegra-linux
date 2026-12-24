@@ -36,7 +36,7 @@ Gotowy `u-boot-dtb-tegra.bin` kopiujemy do katalogu fusee-tools (obok `run_bootl
 - Docelowo: kernel ~5.17 dla tegra114-surface-2 (open-rt / grate-linux / projekty revival). **Kernel + moduły + DTB muszą pochodzić z tej samej wersji/buildu.**
 
 ## 4. Deployment na laptop (host USB)
-Po zbudowaniu: skopiować `resources/fusee/fusee-tools/` + `u-boot-dtb-tegra.bin` na laptop (`ubuntu@laptop.lan`, np. `~/fusee-tools-s2/`). Wtedy `boot-surface2.sh` odpali start zdalnie (z checkiem PID 7335).
+Po zbudowaniu: skopiować `resources/fusee/fusee-tools/` + `u-boot-dtb-tegra.bin` na laptop (`ubuntu@192.0.2.10`, np. `~/fusee-tools-s2/`). Wtedy `boot-surface2.sh` odpali start zdalnie (z checkiem PID 7335).
 
 ## Zależności hosta (laptop)
 - `python3` + `pyusb`/`libusb` (dla fusee-launcher),

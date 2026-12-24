@@ -1,0 +1,62 @@
+#!/bin/bash
+# Surface 2 rescue /init: patches the system already installed on eMMC (no reinstall, no wipe).
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin TERM=linux HOME=/root
+mount -t proc proc /proc; mount -t sysfs sysfs /sys; mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts /tmp /run /mnt/target; mount -t devpts devpts /dev/pts
+ln -sf /proc/self/fd /dev/fd
+echo 0 > /sys/class/graphics/fb0/blank 2>/dev/null
+exec </dev/tty1 >/dev/tty1 2>&1
+printf '\033[9;0]'; clear
+echo "=== Surface 2 - tryb naprawczy (@BUILD_DATE@) - nic nie jest kasowane ==="
+hold() { echo; echo "$*"; echo "Przytrzymaj Power, aby wylaczyc."; exec setsid bash -c 'exec bash </dev/tty1 >/dev/tty1 2>&1'; }
+sleep 2
+T=/mnt/target
+[ -b /dev/mmcblk0p2 ] || hold "[BLAD] brak /dev/mmcblk0p2"
+e2fsck -p /dev/mmcblk0p2 2>&1 | tail -2
+mount -t ext4 /dev/mmcblk0p2 $T || hold "[BLAD] nie moge zamontowac /dev/mmcblk0p2"
+[ -f $T/etc/os-release ] || hold "[BLAD] na eMMC nie ma zainstalowanego systemu"
+echo "[+] System na eMMC: $(sed -n 's/^PRETTY_NAME=//p' $T/etc/os-release)   zajete: $(df -m $T | awk 'NR==2{print $3}') MB"
+
+PREV=0
+if [ -s $T/var/log/surface2-bootdiag.txt ]; then
+    PREV=1
+    echo "----- diagnostyka z poprzedniego startu (zrob zdjecie) -----"
+    cat $T/var/log/surface2-bootdiag.txt
+    echo "-----------------------------------------------------------"
+fi
+
+# 1. persistent journal
+mkdir -p $T/etc/systemd/journald.conf.d $T/var/log/journal
+printf '[Journal]\nStorage=persistent\nSystemMaxUse=64M\n' > $T/etc/systemd/journald.conf.d/surface2.conf
+# 2. on-screen boot diagnostics
+cp /rescue/surface2-bootdiag $T/usr/local/bin/surface2-bootdiag; chmod 755 $T/usr/local/bin/surface2-bootdiag
+cp /rescue/surface2-bootdiag.service $T/etc/systemd/system/surface2-bootdiag.service
+mkdir -p $T/etc/systemd/system/sysinit.target.wants
+ln -sf ../surface2-bootdiag.service $T/etc/systemd/system/sysinit.target.wants/surface2-bootdiag.service
+echo "[+] trwale logi + diagnostyka na ekranie: wlaczone"
+# 3. optional WiFi
+if [ -f /rescue/wifi.txt ]; then
+    SSID=$(tr -d '\r' < /rescue/wifi.txt | sed -n 's/^SSID=//p' | head -1)
+    PSK=$(tr -d '\r' < /rescue/wifi.txt | sed -n 's/^PSK=//p' | head -1)
+    if [ -n "$SSID" ]; then
+        NM=$T/etc/NetworkManager/system-connections; mkdir -p $NM
+        { printf '[connection]\nid=%s\ntype=wifi\nautoconnect=true\n\n[wifi]\nmode=infrastructure\nssid=%s\n' "$SSID" "$SSID"
+          [ -n "$PSK" ] && printf '\n[wifi-security]\nkey-mgmt=wpa-psk\npsk=%s\n' "$PSK"
+          printf '\n[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=auto\n'; } > $NM/installer-wifi.nmconnection
+        chmod 600 $NM/installer-wifi.nmconnection
+        echo "[+] WiFi: $SSID"
+    fi
+else
+    echo "[ ] WiFi: brak danych - bez zmian"
+fi
+# 4. extra patches shipped with this initrd
+for p in /rescue/patch-*.sh; do [ -f "$p" ] && { echo "[+] $(basename $p)"; . "$p"; }; done
+sync; umount $T || hold "[BLAD] umount"
+sync
+W=20; [ $PREV = 1 ] && W=90
+echo; echo "GOTOWE. WYJMIJ pendrive. Restart za $W s - potem system startuje z eMMC."
+echo "Ok. 2 minuty po starcie na ekranie pojawi sie diagnostyka - zrob zdjecie."
+sleep $W
+exec 3>/dev/watchdog0 2>/dev/null
+busybox reboot -f
+sleep 30; echo b > /proc/sysrq-trigger

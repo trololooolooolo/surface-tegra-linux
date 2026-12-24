@@ -1,0 +1,11 @@
+[Unit]
+Description=Surface 2: restart the TPS65090 charger when it sits idle on AC
+ConditionPathExists=/sys/class/power_supply/tps65090-ac
+
+[Service]
+ExecStart=/usr/local/sbin/surface2-charge-keeper
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

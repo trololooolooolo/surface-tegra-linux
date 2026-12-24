@@ -1,0 +1,12 @@
+[Unit]
+Description=Surface 2 Bluetooth (88W8797 on UART-D)
+After=sys-subsystem-net-devices-mlan0.device network.target
+Wants=bluetooth.service
+Before=bluetooth.service
+[Service]
+ExecStart=/usr/local/sbin/surface2-bt
+ExecStopPost=-/usr/bin/pkill -f "gpioset -z -c gpiochip0 84=1 82=1"
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=multi-user.target

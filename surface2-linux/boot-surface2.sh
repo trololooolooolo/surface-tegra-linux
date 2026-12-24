@@ -26,8 +26,8 @@
 set -u
 
 # --- Konfiguracja -----------------------------------------------------------
-LAPTOP="ubuntu@laptop.lan"
-LAPTOP_KEY="$HOME/.ssh/id_surface"
+LAPTOP="ubuntu@192.0.2.10"
+LAPTOP_KEY="/home/user/.ssh/id_surface"
 FUSEE_DIR='~/fusee-tools-s2'        # katalog fusee-tools NA LAPTOPIE (po deployu)
 BCT='./bct/surface-2.bct'
 

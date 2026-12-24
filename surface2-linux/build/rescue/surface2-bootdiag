@@ -1,0 +1,21 @@
+#!/bin/bash
+# On-screen boot diagnostics for a tablet with no keyboard and no network yet.
+# Prints a one-screen summary to the console at fixed times after boot and saves it.
+OUT=/var/log/surface2-bootdiag.txt
+report() {
+    echo "===== surface2-bootdiag  uptime $(cut -d' ' -f1 /proc/uptime)s  $(uname -r)  state=$(systemctl is-system-running 2>&1) ====="
+    echo "--- failed units:";  systemctl --failed --no-legend --plain 2>&1 | head -8
+    echo "--- running jobs:";  systemctl list-jobs --no-legend 2>&1 | head -8
+    echo "--- phosh: $(systemctl show phosh -p ActiveState,SubState,NRestarts,Result 2>&1 | tr '\n' ' ')"
+    journalctl -b -u phosh --no-pager -o cat -n 24 2>&1 | cut -c1-230
+    echo "--- errors (prio<=3):"; journalctl -b -p 3 --no-pager -o short-monotonic -n 12 2>&1 | cut -c1-230
+    echo "--- dri: $(ls /dev/dri 2>&1 | tr '\n' ' ')  fb: $(cat /proc/fb 2>&1 | tr '\n' ' ')"
+    echo "--- net: $(ip -br addr 2>&1 | tr -s ' ' | tr '\n' ';')"
+    echo "--- mem: $(free -m | awk 'NR==2{print "used "$3" free "$4" avail "$7" MB"}')  load: $(cut -d' ' -f1-3 /proc/loadavg)"
+}
+for t in 90 120 240 420; do
+    while [ "$(cut -d. -f1 /proc/uptime)" -lt "$t" ]; do sleep 5; done
+    R="$(report)"
+    echo "$R" > "$OUT"; sync
+    for tty in /dev/tty1 /dev/tty7; do { printf '\033[2J\033[H'; echo "$R"; } > $tty 2>/dev/null; done
+done

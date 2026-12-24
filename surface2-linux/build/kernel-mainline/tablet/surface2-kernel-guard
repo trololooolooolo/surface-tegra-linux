@@ -1,0 +1,15 @@
+#!/bin/sh
+# After a one-time test boot (marker written by "surface2-ktry"): if the test kernel comes up
+# without network within 5 minutes, reboot - the boot manager then starts the default kernel.
+M=/var/lib/surface2-kernel-try
+[ -f "$M" ] || exit 0
+rm -f "$M"; sync
+case "$(uname -r)" in 5.17*) exit 0 ;; esac
+i=0
+while [ $i -lt 30 ]; do
+    GW=$(ip route | awk '/^default/{print $3; exit}')
+    [ -n "$GW" ] && ping -c1 -W2 "$GW" >/dev/null 2>&1 && { echo "kernel-guard: network ok on $(uname -r)"; exit 0; }
+    i=$((i+1)); sleep 10
+done
+echo "kernel-guard: no network on test kernel $(uname -r), rebooting to default" > /dev/kmsg
+systemctl reboot

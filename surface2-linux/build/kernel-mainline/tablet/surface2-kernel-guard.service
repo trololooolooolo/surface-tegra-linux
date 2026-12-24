@@ -1,0 +1,8 @@
+[Unit]
+Description=Reboot back to the default kernel if a test kernel has no network
+After=network.target
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/surface2-kernel-guard
+[Install]
+WantedBy=multi-user.target

@@ -26,8 +26,8 @@
 - Ubuntu wiki ARM/SurfaceRT (wspomina tegra114-microsoft-surface-2.dtb): https://wiki.ubuntu.com/ARM/SurfaceRT
 
 ## Firmware (lokalnie, na VM)
-- UEFI Surface 2: `$HOME/surfacert/download/extracted/Firmware/Surface_2/Surface2UEFI.bin` (do analizy ścieżki „Yahallo"/UEFI)
-- Recovery Windows RT 8.1: `$HOME/surfacert/Surface2_BMR_60.2.19.0.zip` (świeży system fabryczny na eMMC)
+- UEFI Surface 2: `/home/user/surfacert/download/extracted/Firmware/Surface_2/Surface2UEFI.bin` (do analizy ścieżki „Yahallo"/UEFI)
+- Recovery Windows RT 8.1: `/home/user/surfacert/Surface2_BMR_60.2.19.0.zip` (świeży system fabryczny na eMMC)
 
 ## Uwaga o nazewnictwie
 „Fusée Gelée" w projekcie open-rt/fusee-tools oznacza metodę coldboot RCM dla całej rodziny T20/T30/T114 (nie tylko oryginalny exploit T210/Switch). Dla Surface 2 używany jest payload i nvflash z gałęzi T114.

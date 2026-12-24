@@ -65,7 +65,7 @@ Wymogi: Wayland + GLES2 na `grate`, klawiatura ekranowa (Type Cover martwy), pop
 3. **micro‑HDMI** (jeśli używany): kalibracja PHY TMDS (`resources/surface2-revival/appliance/surface-hdmi-phy.py`).
 4. **Fast reboot / watchdog:** `RebootWatchdogSec=5s`, `fast-reboot` (surface2-revival).
 
-## Zasoby (wszystko lokalnie w $HOME/surface2-linux/resources/, chyba że URL)
+## Zasoby (wszystko lokalnie w /home/user/surface2-linux/resources/, chyba że URL)
 - **Boot chain + kernel:** `resources/boot-chain/surface-2-rpi-bookworm-bootfiles.zip` — `boot.efi` (5.17, 7.36 MB), `test.efi`, `efi/boot/bootarm.efi`, `efi/microsoft/boot/bcd`, `cmdline.txt`, DTB (2022 — użyj golden zamiast tego).
 - **Golden DTB + skrypty + appliance:** `resources/surface2-revival/` (build-usb-installer.sh, build_lean_initrd.py, auto-install.sh, appliance/, unlock-usb/ już wykorzystane w Phase 1).
 - **Bootstrap z open-rt (wzorzec wyciągania modułów/firmware):** `resources/surface-2-arch-linux/build.sh` (sidchintamaneni).
@@ -75,7 +75,7 @@ Wymogi: Wayland + GLES2 na `grate`, klawiatura ekranowa (Type Cover martwy), pop
   - `ubuntu-22.04-surface.img.xz`, `debian-12.5.0-armhf-srt.img.xz`, `surface-2-debian-usb-bootfiles.zip`, `surface2-rpi-bookworm-preboot-emmc.zip`.
 - **DTB (różne warianty):** `resources/kernel/*.dtb` (w tym mainline `-0b`/`-13`).
 - **Fallback boot (NIEAKTYWNY — nie używać):** `resources/fusee/` (fusee-tools T114) + `resources/uboot/` (U-Boot surface-2). Ścieżka U-Boot/RCM utknęła na `nvflash` — porzucona na rzecz EFI‑stub.
-- **Recovery Windows RT (gdyby trzeba cofnąć):** `$HOME/surfacert/Surface2_BMR_60.2.19.0.zip`.
+- **Recovery Windows RT (gdyby trzeba cofnąć):** `/home/user/surfacert/Surface2_BMR_60.2.19.0.zip`.
 
 ## Walidacja (kryteria sukcesu)
 1. Boot z USB (Vol‑Down+Power, ew. przez hub) → kernel 5.17 wstaje, **ekran 1080p się zapala** (dowód poprawnego golden DTB).
@@ -89,4 +89,4 @@ Wymogi: Wayland + GLES2 na `grate`, klawiatura ekranowa (Type Cover martwy), pop
 - sidchintamaneni README/build.sh: `resources/surface-2-arch-linux/`.
 - U-Boot surface-2 (fallback): https://docs.u-boot.org/en/latest/board/microsoft/surface-2.html
 - Open-RT: https://open-rt.gitbook.io/open-surfacert/
-- Pełny stan projektu: `$HOME/surface2-linux/STATUS.md`, `boot-method.md`, `hardware.md`.
+- Pełny stan projektu: `/home/user/surface2-linux/STATUS.md`, `boot-method.md`, `hardware.md`.

@@ -1,0 +1,208 @@
+#!/bin/bash
+# Surface 2 installer /init — runs from the initrd loaded by the rc3 boot.efi.
+# Wipes the internal eMMC (/dev/mmcblk0) and installs the rootfs + boot chain found
+# next to it on the installer medium (USB stick, or microSD as fallback).
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin TERM=linux HOME=/root
+mount -t proc proc /proc; mount -t sysfs sysfs /sys; mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts /tmp /run /mnt/usb /mnt/target; mount -t devpts devpts /dev/pts
+ln -sf /proc/self/fd /dev/fd
+date -s "@BUILD_DATE@" >/dev/null 2>&1
+echo 0 > /sys/class/graphics/fb0/blank 2>/dev/null
+exec </dev/tty1 > >(tee /tmp/install.log >/dev/tty1) 2>&1
+printf '\033[9;0]'; clear
+MARK=surface2-rootfs.tar.gz
+SRC_DEV=""
+say()  { echo -e "\n\033[1;32m$*\033[0m"; }
+save_log() {
+    [ -n "$SRC_DEV" ] && [ "$SRC_DEV" != initrd ] || return 0
+    sync; sleep 1
+    mount -o remount,rw /mnt/usb 2>/dev/null && { cp /tmp/install.log /mnt/usb/install.log; dmesg > /mnt/usb/install-dmesg.log; sync; }
+    mount -o remount,ro /mnt/usb 2>/dev/null
+}
+die() {
+    echo -e "\n\033[1;31m[BLAD] $*\033[0m"
+    echo "eMMC: $EMMC_STATE"
+    save_log
+    if [ -n "$SRC_DEV" ] && [ "$SRC_DEV" != initrd ]; then echo "Log zapisany na nosniku instalacyjnym (install.log)."; else echo "Log tylko w RAM (/tmp/install.log) - zrob zdjecie ekranu."; fi
+    echo "Przytrzymaj Power, aby wylaczyc."
+    exec setsid bash -c 'exec bash </dev/tty1 >/dev/tty1 2>&1'
+}
+EMMC_STATE="NIETKNIETY (nic nie zapisano)"
+
+echo "=================================================================="
+echo "  Microsoft Surface 2 (Tegra 4) - instalator Ubuntu @SUITE@ na eMMC"
+echo "  kernel instalatora: $(uname -r)"
+echo "=================================================================="
+
+. /usb-handoff.sh
+
+try_dev() {   # $1 = block device; mounts it on /mnt/usb if it carries the payload
+    [ -b "$1" ] || return 1
+    case "$1" in /dev/mmcblk0*) return 1;; esac
+    for t in vfat ext4; do
+        if mount -t $t -o ro "$1" /mnt/usb 2>/dev/null; then
+            [ -f "/mnt/usb/$MARK" ] && { SRC_DEV="$1"; return 0; }
+            umount /mnt/usb 2>/dev/null
+        fi
+    done
+    return 1
+}
+
+P=/mnt/usb
+if ls /payload/surface2-rootfs.tar.* >/dev/null 2>&1; then
+    # Monolithic mode: UEFI loaded the whole payload with the initrd; no medium needed from Linux.
+    SRC_DEV=initrd; P=/payload
+fi
+[ -n "$SRC_DEV" ] || echo -n "[*] Szukam nosnika z systemem (microSD / USB)"
+[ -n "$SRC_DEV" ] || sleep 2
+[ -n "$SRC_DEV" ] || for d in /dev/mmcblk1p1 /dev/mmcblk1; do try_dev $d && break; done
+if [ -z "$SRC_DEV" ]; then
+    # Linux on this kernel only sees the external USB port after the pad mux handoff.
+    tegra_usb_mux_handoff
+    for w in $(seq 1 16); do
+        tegra_usb_keep_awake
+        [ -d /sys/bus/usb/devices/usb1 ] && { tegra_usb_mux_handoff; break; }
+        sleep 0.5
+    done
+    for attempt in $(seq 1 45); do
+        tegra_usb_keep_awake
+        PSC=$(mmio_read 0x7d000174)
+        if [ -n "$PSC" ] && [ $(( PSC & 0x1000 )) -eq 0 ]; then
+            mmio_write 0x7d000174 $(printf "0x%x" $(( (PSC & ~0x2a) | 0x1000 )))
+        fi
+        for d in /dev/sd?1 /dev/sd? /dev/mmcblk1p1 /dev/mmcblk1; do try_dev $d && break 2; done
+        if [ "$attempt" -eq 20 ]; then
+            PSC=$(mmio_read 0x7d000174)
+            [ -n "$PSC" ] && [ $(( PSC & 0x1 )) -eq 0 ] && tegra_usb_vbus_cycle
+        fi
+        echo -n "."; sleep 1
+    done
+fi
+echo
+if [ -z "$SRC_DEV" ]; then
+    echo "Urzadzenia blokowe:"; cat /proc/partitions
+    echo "USB1 PORTSC1 (0x7d000174): $(mmio_read 0x7d000174)   PAD_MUX (0x7009f004): $(mmio_read 0x7009f004)"
+    die "Nie znaleziono $MARK. Jesli pendrive nie jest widoczny z Linuksa, skopiuj caly pendrive takze na karte microSD (FAT32), wloz ja i uruchom ponownie z USB."
+fi
+say "[+] Nosnik: $SRC_DEV"
+ARCH=$P/surface2-rootfs.tar.xz; [ -f $ARCH ] || ARCH=$P/$MARK
+[ -f $ARCH ] || die "Brak archiwum systemu w $P"
+free -m | sed 's/^/    /'
+
+# ---- settings (install.conf on the medium, editable on any PC) ----
+KERNEL=rc4; DTB=golden; COUNTDOWN=20
+if [ -f $P/install.conf ]; then
+    eval "$(tr -d '\r' < $P/install.conf | grep -E '^(KERNEL|DTB|COUNTDOWN)=[A-Za-z0-9._-]+$')"
+fi
+case "$KERNEL" in rc4) KFILE=$P/esp/boot.efi;; *) KFILE=$P/alt/boot-$KERNEL.efi;; esac
+case "$DTB" in golden) DFILE=$P/esp/tegra114-microsoft-surface-2.dtb;; *) DFILE=$P/alt/dtb-$DTB.dtb;; esac
+[ -f "$KFILE" ] || die "Brak kernela $KFILE (KERNEL=$KERNEL)"
+[ -f "$DFILE" ] || die "Brak DTB $DFILE (DTB=$DTB)"
+[ -d $P/esp/efi ] || die "Brak katalogu esp/ na nosniku"
+echo "    kernel=$KERNEL  dtb=$DTB"
+
+# ---- target sanity ----
+T=/dev/mmcblk0
+[ -b $T ] || die "Brak $T"
+[ "$(cat /sys/block/mmcblk0/device/type 2>/dev/null)" = "MMC" ] || die "$T nie jest wewnetrznym eMMC (type=$(cat /sys/block/mmcblk0/device/type 2>/dev/null))"
+SECT=$(cat /sys/block/mmcblk0/size)
+[ "$SECT" -gt 40000000 ] || die "$T ma tylko $SECT sektorow - to nie wyglada na eMMC 32/64 GB"
+echo "    cel: $T ($(( SECT / 2048 / 1024 )) GiB, $(cat /sys/block/mmcblk0/device/name 2>/dev/null))"
+
+if [ -f $ARCH.sha256 ]; then
+    echo -n "    weryfikacja archiwum systemu (1-3 min)... "
+    ( cd $P && sha256sum -c ${ARCH##*/}.sha256 >/dev/null 2>&1 ) || die "Suma kontrolna ${ARCH##*/} nie zgadza sie (uszkodzony nosnik / blad odczytu USB?)"
+    echo OK
+else
+    die "Brak sumy kontrolnej $ARCH.sha256"
+fi
+
+echo -e "\n\033[1;33m  UWAGA: cala zawartosc wewnetrznego eMMC (Windows RT) zostanie SKASOWANA.\033[0m"
+echo "  Aby PRZERWAC: przytrzymaj przycisk Power ok. 10 s (wylaczenie)."
+for i in $(seq "$COUNTDOWN" -1 1); do printf '\r  Start za %2d s ... ' "$i"; sleep 1; done; echo
+
+# ---- partition + format ----
+EMMC_STATE="CZESCIOWO ZAPISANY - uruchom instalator ponownie albo przywroc Windows RT z recovery"
+say "[1/4] Partycjonowanie i formatowanie eMMC"
+for p in ${T}p*; do umount "$p" 2>/dev/null; done
+sfdisk --force --wipe always $T <<'PART' || die "sfdisk"
+label: gpt
+size=256M, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name="EFI"
+type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name="Linux"
+PART
+sync; blockdev --rereadpt $T 2>/dev/null; sleep 2
+[ -b ${T}p2 ] || die "Brak ${T}p2 po partycjonowaniu"
+mkfs.vfat -F 32 -n EFI ${T}p1 || die "mkfs.vfat"
+mkfs.ext4 -q -F -L surface-root -O ^orphan_file,^metadata_csum_seed ${T}p2 || die "mkfs.ext4"
+
+# ---- rootfs ----
+say "[2/4] Rozpakowywanie systemu (kilka minut)"
+mount -t ext4 ${T}p2 /mnt/target || die "mount ${T}p2"
+( while sleep 15; do printf '\r    zapisano %s MB ' "$(df -m /mnt/target | awk 'NR==2{print $3}')"; done ) & PROG=$!
+case "$ARCH" in
+    *.xz) set -o pipefail; xz -dc "$ARCH" | tar --numeric-owner --xattrs --xattrs-include='*' --warning=no-timestamp -C /mnt/target -xf -; RC=$?; set +o pipefail;;
+    *)    tar --numeric-owner --xattrs --xattrs-include='*' --warning=no-timestamp -C /mnt/target -xzf "$ARCH"; RC=$?;;
+esac
+kill $PROG 2>/dev/null; echo
+[ $RC -eq 0 ] || die "tar zakonczyl sie kodem $RC"
+# golden-capture archives come from a running tablet: give the new install its own identity
+: > /mnt/target/etc/machine-id; rm -f /mnt/target/var/lib/dbus/machine-id
+mkdir -p /mnt/target/var/log/journal /mnt/target/var/cache/apt/archives/partial /mnt/target/var/lib/apt/lists/partial /mnt/target/var/tmp /mnt/target/tmp
+chmod 1777 /mnt/target/var/tmp /mnt/target/tmp
+
+# ---- boot chain ----
+say "[3/4] Boot chain + DTB na partycji EFI"
+mkdir -p /mnt/target/boot/efi
+mount -t vfat ${T}p1 /mnt/target/boot/efi || die "mount ${T}p1"
+E=/mnt/target/boot/efi
+cp -r $P/esp/. $E/ || die "kopiowanie esp/"
+cp -f "$KFILE" $E/boot.efi
+cp -f "$DFILE" $E/tegra114-microsoft-surface-2.dtb
+mkdir -p $E/alt; cp -f $P/alt/* $E/alt/ 2>/dev/null
+[ -f $E/efi/microsoft/boot/bootmgfw.efi ] || cp $E/efi/boot/bootarm.efi $E/efi/microsoft/boot/bootmgfw.efi
+tr -d '\r' < $P/cmdline-emmc.txt > $E/cmdline.txt
+echo "    cmdline: $(cat $E/cmdline.txt)"
+if [ "$KERNEL" != rc4 ]; then
+    echo "    UWAGA: kernel $KERNEL nie ma modulow w systemie (brak WiFi mwifiex_sdio)."
+fi
+
+# ---- per-device settings ----
+say "[4/4] Ustawienia (WiFi, klucze SSH)"
+if [ -f $P/wifi.txt ]; then
+    SSID=$(tr -d '\r' < $P/wifi.txt | sed -n 's/^SSID=//p' | head -1)
+    PSK=$(tr -d '\r' < $P/wifi.txt | sed -n 's/^PSK=//p' | head -1)
+    if [ -n "$SSID" ]; then
+        NM=/mnt/target/etc/NetworkManager/system-connections; mkdir -p $NM
+        { printf '[connection]\nid=%s\ntype=wifi\nautoconnect=true\n\n[wifi]\nmode=infrastructure\nssid=%s\n' "$SSID" "$SSID"
+          [ -n "$PSK" ] && printf '\n[wifi-security]\nkey-mgmt=wpa-psk\npsk=%s\n' "$PSK"
+          printf '\n[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=auto\n'; } > $NM/installer-wifi.nmconnection
+        chmod 600 $NM/installer-wifi.nmconnection
+        echo "    WiFi: $SSID"
+    fi
+else
+    echo "    brak wifi.txt - siec ustawisz z ekranu (Phosh)"
+fi
+if [ -f $P/authorized_keys ]; then
+    for h in /mnt/target/root /mnt/target/home/surface; do
+        mkdir -p $h/.ssh; tr -d '\r' < $P/authorized_keys >> $h/.ssh/authorized_keys; chmod 600 $h/.ssh/authorized_keys
+    done
+    chown -R 1000:1000 /mnt/target/home/surface/.ssh
+fi
+cp /tmp/install.log /mnt/target/var/log/surface2-install.log 2>/dev/null
+dmesg > /mnt/target/var/log/surface2-install-dmesg.log 2>/dev/null
+sync
+umount $E || die "umount ESP"
+umount /mnt/target || die "umount root"
+sync
+EMMC_STATE="zainstalowany"
+say "=========================================================="
+say " GOTOWE. System zainstalowany na wewnetrznym eMMC."
+say " WYJMIJ pendrive / karte. Restart za 20 s."
+say "=========================================================="
+save_log
+umount /mnt/usb 2>/dev/null
+sleep 20
+sync
+exec 3>/dev/watchdog0 2>/dev/null     # armed and never petted: hardware reset if reboot hangs
+busybox reboot -f
+sleep 30; echo b > /proc/sysrq-trigger

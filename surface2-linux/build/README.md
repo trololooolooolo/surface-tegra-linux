@@ -60,3 +60,7 @@ Pendrive: FAT32, tablica MBR. Boot: Volume-DOWN + Power (ew. przez hub USB). Ins
 ## Niezweryfikowane na sprzęcie
 
 Nic z tego nie było jeszcze uruchomione na tablecie. Główne ryzyka: (1) golden DTB był sprawdzany przez autora z rc3, nie z rc4 — stąd `alt/` i `install.conf`; (2) GPU: Mesa w Ubuntu nie ma sterownika GR3D Tegra 4 (grate to osobny fork), więc Phosh pójdzie na renderowaniu programowym (llvmpipe) — może być wolno; (3) systemd 259 z 26.04 na kernelu 5.17 bez MEMCG/BPF.
+
+## Wariant monolityczny (05b)
+
+Linux 5.17 nie widzi zewnętrznego portu USB (handoff z surface2-revival nie działa — `PORTSC1=0x1000`), więc pendrive czyta tylko UEFI. `05b-build-mono-initrd.sh` (po `05` i `06`, przez `sudo`) buduje `out/mono/initrd`: narzędzia + `/init` + `/payload/` z odchudzonym `surface2-rootfs.tar.xz`, `esp/`, `alt/`, `install.conf`, `cmdline-emmc.txt` (opcjonalnie `build/wifi.txt`). Plik zastępuje `initrd` na pendrive; `cmdline.txt` bez zmian. Limit: EFI-stub ARM ładuje initrd poniżej kernel+512 MB, skrypt odrzuca obraz ≥ 420 MiB. Rozpakowuje prawdziwy `xz` (`installer/xz/`), bo busybox nie obsługuje filtra ARM ani słownika 192 MiB. `REPACK=1` wymusza ponowne spakowanie rootfs.

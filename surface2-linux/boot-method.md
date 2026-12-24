@@ -66,6 +66,6 @@ label surface2
 ---
 
 ## Gdzie to uruchamiać (topologia)
-Surface 2 podłączasz kablem USB do **laptopa** (`ubuntu@laptop.lan`, tak jak RT). fusee-tools muszą być **na laptopie**, bo to on jest hostem USB rozmawiającym z APX. `boot-surface2.sh` (na tej VM) łączy się po SSH z laptopem, robi check PID i odpala `run_bootloader.sh` w rozłożonym na laptopie katalogu fusee-tools.
+Surface 2 podłączasz kablem USB do **laptopa** (`ubuntu@192.0.2.10`, tak jak RT). fusee-tools muszą być **na laptopie**, bo to on jest hostem USB rozmawiającym z APX. `boot-surface2.sh` (na tej VM) łączy się po SSH z laptopem, robi check PID i odpala `run_bootloader.sh` w rozłożonym na laptopie katalogu fusee-tools.
 
 Deployment (jednorazowo, po zbudowaniu binarek): skopiować cały `resources/fusee/fusee-tools/` na laptop (np. do `~/fusee-tools-s2/`) wraz z `u-boot-dtb-tegra.bin`. Szczegóły w [STATUS.md](STATUS.md).

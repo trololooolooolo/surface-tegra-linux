@@ -39,6 +39,9 @@ while todo:
 ld = real('/lib/ld-linux-armhf.so.3'); shutil.copy2(root + ld, tree + '/lib/ld-linux-armhf.so.3')
 print('libs:', ' '.join(sorted(seen)))
 PY
+# real xz (busybox unxz lacks BCJ filters and >64 MiB dictionaries); liblzma comes from the rootfs
+install -m755 "$I/xz/usr/bin/xz" "$T/usr/bin/xz"
+cp -L "$ROOT/usr/lib/arm-linux-gnueabihf/liblzma.so.5" "$T/lib/liblzma.so.5"
 ln -sf mke2fs "$T/usr/bin/mkfs.ext4"
 ln -sf ../usr/bin/bash "$T/bin/bash"
 install -m644 "$ROOT/etc/mke2fs.conf" "$T/etc/mke2fs.conf"

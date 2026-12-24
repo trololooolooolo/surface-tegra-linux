@@ -1,0 +1,98 @@
+#!/bin/sh
+# Surface 2: keep the TPS65090 charger going under Linux.
+#
+# What goes wrong: with AC present the charger can sit idle for hours while the battery drains
+# (2026-12-22: 100 % -> 61 %; 2026-12-23: 94 % -> 2 % and a power-off).  Under Windows a firmware
+# driver looks after the charger; under Linux nothing does.  Register facts (datasheet SLVSBO6B):
+#   CG_CTRL0 0x04: bit0 ENC (charger on), bit1 ENCMASK (an external pin may switch the charger off),
+#                  bits4:2 FASTTIME (fast-charge safety timer, 111 = 10 h; cannot be turned off)
+#   CG_CTRL5 0x09: bit6 ENRECG (recharge by itself when the battery voltage drops), bit5 NOITERM
+#                  (never terminate -> the charger stays in fast charge until the safety timer stops it)
+#   CG_STATUS1 0x0a: bits7:4 state (2 idle, 3/4/13 battery detection, 5 precharge, 6 fast charge,
+#                  10 completed), bits3:2 time-out (1 precharge, 2 fast charge)
+# The kernel driver, told "ti,enable-low-current-chrg" by our DTS, writes CG_CTRL5 = 0x20: recharge
+# off, termination off.  That is the wrong way round for a tablet that lives on its charger, so:
+#   - CG_CTRL5 = 0x40: terminate normally, recharge automatically;
+#   - every minute, AC online + battery below 95 % + not charging -> restart the charger (ENC off/on);
+#     if that does not help within three minutes, also take the external enable pin out of the
+#     decision (ENCMASK = 0) and leave the charger off for longer before switching it on again;
+#   - every change of the charger registers goes to the journal and to /var/log/surface2-charger.log,
+#     so the next stall can be read back (nobody has caught one with the registers on record yet).
+# Found 2026-12-24: with a working adapter the battery does not drain even with the charger switched
+# off (the system runs from the adapter).  So in the stalls the adapter's power was not reaching the
+# system although "online" stayed 1.  The chip's ADC (AD_CTRL 0x16: bit4 reference on, bit6 start,
+# channel 0 VAC / 2 IAC; result 0x17 + 0x18, 10 bits, VAC full scale 17 V, IAC 33 mV across the sense
+# resistor) tells which: it is logged with every line, and when the tablet runs from the battery
+# with "AC online" for three minutes the user gets a notification to re-seat the plug.
+BUS=4; A=0x48
+BAT=/sys/class/power_supply/sbs-2-000b
+AC=/sys/class/power_supply/tps65090-ac
+LOG=/var/log/surface2-charger.log
+
+rd() { i2cget -f -y $BUS $A $1 2>/dev/null || echo err; }
+adc() {	# $1 = channel; prints the 10-bit result
+	i2cset -f -y $BUS $A 0x16 $((0x10 | $1)) 2>/dev/null || { echo 0; return; }
+	sleep 0.02
+	i2cset -f -y $BUS $A 0x16 $((0x50 | $1)) 2>/dev/null; sleep 0.01
+	lo=$(rd 0x17); hi=$(rd 0x18)
+	[ "$lo" = err ] || [ "$hi" = err ] && { echo 0; return; }
+	echo $(( ((hi & 3) << 8) | lo ))
+}
+regs() { echo "CTRL0=$(rd 4) CTRL5=$(rd 9) IRQ1=$(rd 0) ST1=$(rd 0xa) ST2=$(rd 0xb) VAC=$(( $(adc 0) * 17000 / 1023 ))mV IAC=$(( $(adc 2) * 33000 / 1023 ))uV"; }
+warn() {	# tell whoever is at the screen
+	u=$(loginctl list-sessions --no-legend 2>/dev/null | awk '$3 != "root" && $4 == "seat0" {print $3; exit}')
+	[ -n "$u" ] || return
+	id=$(id -u "$u")
+	runuser -u "$u" -- env DISPLAY=:0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$id/bus \
+		notify-send -u critical -i battery-caution "Tablet działa z baterii" "$1" 2>/dev/null
+}
+bat() { echo "$(cat $BAT/status 2>/dev/null) $(cat $BAT/capacity 2>/dev/null)% $(( $(cat $BAT/current_now 2>/dev/null || echo 0) / 1000 ))mA $(( $(cat $BAT/voltage_now 2>/dev/null || echo 0) / 1000 ))mV t=$(cat $BAT/temp 2>/dev/null) ac=$(cat $AC/online 2>/dev/null)"; }
+say() {
+	logger -t surface2-charge-keeper "$1"
+	echo "$(date '+%F %T') $1" >> $LOG
+	# keep the log small
+	[ "$(stat -c %s $LOG 2>/dev/null || echo 0)" -gt 400000 ] && { tail -n 1500 $LOG > $LOG.1; mv $LOG.1 $LOG; }
+}
+config() { i2cset -f -y $BUS $A 0x09 0x40 2>/dev/null; }
+kick() {	# $1 = seconds the charger stays off, $2 = value to OR out of CG_CTRL0 besides ENC
+	c=$(rd 4); [ "$c" = err ] && { say "kick: cannot read CG_CTRL0"; return; }
+	say "kick (off $1 s, mask $2) before: $(regs) | $(bat)"
+	config
+	i2cset -f -y $BUS $A 0x04 $(( c & ~1 & ~$2 & 0xff )); sleep $1
+	i2cset -f -y $BUS $A 0x04 $(( (c | 1) & ~$2 & 0xff ))
+	i2cset -f -y $BUS $A 0x00 0x00 2>/dev/null	# clear the interrupt latch so the status registers refresh
+	sleep 8
+	say "kick after: $(regs) | $(bat)"
+}
+
+config
+say "start: $(regs) | $(bat)"
+n=0; last=; drain=0; warned=0
+while sleep 60; do
+	now="CTRL0=$(rd 4) CTRL5=$(rd 9) ST1=$(rd 0xa) $(cat $BAT/status 2>/dev/null) ac=$(cat $AC/online 2>/dev/null)"
+	[ "$now" = "$last" ] || { say "state: $(regs) | $(bat)"; last=$now; }
+	# running from the battery although the adapter is reported present
+	if [ "$(cat $AC/online 2>/dev/null)" = 1 ] && [ "$(cat $BAT/current_now 2>/dev/null || echo 0)" -lt -150000 ]; then
+		drain=$((drain+1))
+		if [ $drain -ge 3 ] && [ $((drain - warned)) -ge 30 -o $warned = 0 ]; then
+			warned=$drain
+			say "DRAIN on AC for $drain min: $(regs) | $(bat)"
+			warn "Zasilacz jest wykrywany, ale prąd z niego nie dociera ($(cat $BAT/capacity) %). Wyjmij i włóż ponownie wtyczkę ładowarki."
+		fi
+	else
+		[ $drain -ge 3 ] && say "drain over after $drain min: $(regs) | $(bat)"
+		drain=0; warned=0
+	fi
+	# the kernel driver rewrites CG_CTRL5 when AC comes back
+	[ "$(rd 9)" = 0x40 ] || config
+	[ "$(cat $AC/online 2>/dev/null)" = 1 ] || { n=0; continue; }
+	case "$(cat $BAT/status 2>/dev/null)" in Charging|Full) n=0; continue;; esac
+	[ "$(cat $BAT/capacity 2>/dev/null || echo 100)" -lt 95 ] || { n=0; continue; }
+	n=$((n+1))
+	# battery detection takes a while: one attempt every three minutes
+	case $n in
+	1) kick 2 0;;
+	4|7) kick 30 2;;
+	*) [ $((n % 10)) = 0 ] && kick 60 2;;
+	esac
+done

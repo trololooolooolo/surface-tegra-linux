@@ -1,0 +1,134 @@
+=======================================================
+    glmark2 2023.01
+=======================================================
+    OpenGL Information
+    GL_VENDOR:      Grate
+    GL_RENDERER:    Tegra
+    GL_VERSION:     OpenGL ES 2.0 Mesa 22.2.4
+    Surface Config: buf=32 r=8 g=8 b=8 a=8 depth=16 stencil=0 samples=0
+    Surface Size:   800x480 windowed
+=======================================================
+[build] use-vbo=false: FPS: 280 FrameTime: 3.584 ms
+[build] use-vbo=true: FPS: 346 FrameTime: 2.896 ms
+[texture] texture-filter=nearest: FPS: 314 FrameTime: 3.192 ms
+[texture] texture-filter=linear: FPS: 294 FrameTime: 3.412 ms
+[texture] texture-filter=mipmap: FPS: 297 FrameTime: 3.372 ms
+[shading] shading=gouraud: FPS: 298 FrameTime: 3.356 ms
+[shading] shading=blinn-phong-inf: FPS: 279 FrameTime: 3.595 ms
+[shading] shading=phong: FPS: 218 FrameTime: 4.601 ms
+[shading] shading=cel:grate: fragment shader not compiled, its draws are skipped: out of registers (the program keeps more than 12 values alive)
+ FPS: 432 FrameTime: 2.320 ms
+[bump] bump-render=high-poly: FPS: 193 FrameTime: 5.186 ms
+[bump] bump-render=normals: FPS: 336 FrameTime: 2.979 ms
+[bump] bump-render=height: FPS: 303 FrameTime: 3.303 ms
+[effect2d] kernel=0,1,0;1,-4,1;0,1,0;: FPS: 213 FrameTime: 4.704 ms
+[effect2d] kernel=1,1,1,1,1;1,1,1,1,1;1,1,1,1,1;: FPS: 113 FrameTime: 8.882 ms
+[pulsar] light=false:quads=5:texture=false: FPS: 289 FrameTime: 3.462 ms
+[desktop] blur-radius=5:effect=blur:passes=1:separable=true:windows=4: FPS: 243 FrameTime: 4.131 ms
+[desktop] effect=shadow:windows=4: FPS: 213 FrameTime: 4.702 ms
+[buffer] columns=200:interleave=false:update-dispersion=0.9:update-fraction=0.5:update-method=map: FPS: 123 FrameTime: 8.141 ms
+[buffer] columns=200:interleave=false:update-dispersion=0.9:update-fraction=0.5:update-method=subdata: FPS: 123 FrameTime: 8.162 ms
+[buffer] columns=200:interleave=true:update-dispersion=0.9:update-fraction=0.5:update-method=map: FPS: 137 FrameTime: 7.303 ms
+[ideas] speed=duration:grate: fragment shader not compiled, its draws are skipped: out of registers (the program keeps more than 12 values alive)
+ FPS: 66 FrameTime: 15.244 ms
+[jellyfish] <default>: FPS: 131 FrameTime: 7.682 ms
+Error: SceneTerrain requires Vertex Texture Fetch support, but GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS is 0
+[terrain] <default>: Unsupported
+Error: DepthRenderTarget::setup: glCheckFramebufferStatus failed (0x8cdd)
+Error: Failed to set up the render target for the depth pass
+[shadow] <default>: Set up failed
+Error: DistanceRenderTarget::setup: glCheckFramebufferStatus failed (0x8cdd)
+Error: Failed to set up the render target for the depth pass
+[refract] <default>: Set up failed
+[conditionals] fragment-steps=0:vertex-steps=0: FPS: 295 FrameTime: 3.394 ms
+[conditionals] fragment-steps=5:vertex-steps=0: FPS: 218 FrameTime: 4.596 ms
+[conditionals] fragment-steps=0:vertex-steps=5: FPS: 297 FrameTime: 3.372 ms
+[function] fragment-complexity=low:fragment-steps=5: FPS: 242 FrameTime: 4.144 ms
+[function] fragment-complexity=medium:fragment-steps=5: FPS: 177 FrameTime: 5.656 ms
+grate: vertex shader not supported, draws are skipped: unsupported TGSI opcode BGNLOOP
+VERT
+PROPERTY NEXT_SHADER FRAG
+DCL IN[0]
+DCL OUT[0], POSITION
+DCL CONST[0][0..4]
+DCL TEMP[0..3]
+IMM[0] FLT32 {    0.0000,     3.0000,     1.0000,     0.1000}
+  0: FRC TEMP[0].x, IN[0].xxxx
+  1: MOV TEMP[1].x, IMM[0].xxxx
+  2: MOV TEMP[2].x, TEMP[0]
+  3: BGNLOOP :0
+  4:   SGE TEMP[3].x, TEMP[1].xxxx, CONST[0][4].xxxx
+  5:   IF TEMP[3].xxxx :7
+  6:     BRK
+  7:   ENDIF
+  8:   MUL TEMP[3].x, IMM[0].yyyy, TEMP[2].xxxx
+  9:   FRC TEMP[2].x, TEMP[3].xxxx
+ 10:   ADD TEMP[1].x, TEMP[1].xxxx, IMM[0].zzzz
+ 11: ENDLOOP :0
+ 12: MUL TEMP[1].x, IMM[0].wwww, TEMP[2].xxxx
+ 13: MAD TEMP[0].x, TEMP[1].xxxx, TEMP[0].xxxx, IN[0].yxxx
+ 14: MUL TEMP[0], CONST[0][1], TEMP[0].xxxx
+ 15: MAD TEMP[0], CONST[0][0], IN[0].xxxx, TEMP[0]
+ 16: MAD TEMP[0], CONST[0][2], IN[0].zzzz, TEMP[0]
+ 17: ADD OUT[0], TEMP[0], CONST[0][3]
+ 18: END
+[loop] fragment-loop=false:fragment-steps=5:vertex-steps=5: FPS: 432 FrameTime: 2.315 ms
+grate: vertex shader not supported, draws are skipped: unsupported TGSI opcode BGNLOOP
+VERT
+PROPERTY NEXT_SHADER FRAG
+DCL IN[0]
+DCL OUT[0], POSITION
+DCL CONST[0][0..4]
+DCL TEMP[0..3]
+IMM[0] FLT32 {    0.0000,     3.0000,     1.0000,     0.1000}
+  0: FRC TEMP[0].x, IN[0].xxxx
+  1: MOV TEMP[1].x, IMM[0].xxxx
+  2: MOV TEMP[2].x, TEMP[0]
+  3: BGNLOOP :0
+  4:   SGE TEMP[3].x, TEMP[1].xxxx, CONST[0][4].xxxx
+  5:   IF TEMP[3].xxxx :7
+  6:     BRK
+  7:   ENDIF
+  8:   MUL TEMP[3].x, IMM[0].yyyy, TEMP[2].xxxx
+  9:   FRC TEMP[2].x, TEMP[3].xxxx
+ 10:   ADD TEMP[1].x, TEMP[1].xxxx, IMM[0].zzzz
+ 11: ENDLOOP :0
+ 12: MUL TEMP[1].x, IMM[0].wwww, TEMP[2].xxxx
+ 13: MAD TEMP[0].x, TEMP[1].xxxx, TEMP[0].xxxx, IN[0].yxxx
+ 14: MUL TEMP[0], CONST[0][1], TEMP[0].xxxx
+ 15: MAD TEMP[0], CONST[0][0], IN[0].xxxx, TEMP[0]
+ 16: MAD TEMP[0], CONST[0][2], IN[0].zzzz, TEMP[0]
+ 17: ADD OUT[0], TEMP[0], CONST[0][3]
+ 18: END
+[loop] fragment-steps=5:fragment-uniform=false:vertex-steps=5: FPS: 432 FrameTime: 2.316 ms
+grate: vertex shader not supported, draws are skipped: unsupported TGSI opcode BGNLOOP
+VERT
+PROPERTY NEXT_SHADER FRAG
+DCL IN[0]
+DCL OUT[0], POSITION
+DCL CONST[0][0..4]
+DCL TEMP[0..3]
+IMM[0] FLT32 {    0.0000,     3.0000,     1.0000,     0.1000}
+  0: FRC TEMP[0].x, IN[0].xxxx
+  1: MOV TEMP[1].x, IMM[0].xxxx
+  2: MOV TEMP[2].x, TEMP[0]
+  3: BGNLOOP :0
+  4:   SGE TEMP[3].x, TEMP[1].xxxx, CONST[0][4].xxxx
+  5:   IF TEMP[3].xxxx :7
+  6:     BRK
+  7:   ENDIF
+  8:   MUL TEMP[3].x, IMM[0].yyyy, TEMP[2].xxxx
+  9:   FRC TEMP[2].x, TEMP[3].xxxx
+ 10:   ADD TEMP[1].x, TEMP[1].xxxx, IMM[0].zzzz
+ 11: ENDLOOP :0
+ 12: MUL TEMP[1].x, IMM[0].wwww, TEMP[2].xxxx
+ 13: MAD TEMP[0].x, TEMP[1].xxxx, TEMP[0].xxxx, IN[0].yxxx
+ 14: MUL TEMP[0], CONST[0][1], TEMP[0].xxxx
+ 15: MAD TEMP[0], CONST[0][0], IN[0].xxxx, TEMP[0]
+ 16: MAD TEMP[0], CONST[0][2], IN[0].zzzz, TEMP[0]
+ 17: ADD OUT[0], TEMP[0], CONST[0][3]
+ 18: END
+[loop] fragment-steps=5:fragment-uniform=true:vertex-steps=5: FPS: 432 FrameTime: 2.316 ms
+=======================================================
+                                  glmark2 Score: 257 
+=======================================================

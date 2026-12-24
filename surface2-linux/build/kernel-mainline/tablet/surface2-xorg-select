@@ -1,0 +1,15 @@
+#!/bin/sh
+# Pick the X driver for the running kernel:
+#   Open-RT 5.17            tegra-drm (grate) on card0  -> opentegra
+#   7.4 "accel" + tegra-drm  DSI connector present       -> opentegra on that card
+#   7.4 fast/safe           simpledrm firmware framebuffer -> modesetting, no acceleration
+# /etc/X11/surface2/force-modesetting overrides (diagnostics).
+D=/etc/X11/xorg.conf.d/20-surface2.conf; T=$(mktemp)
+CARD=$(ls -d /sys/class/drm/card*-DSI-* 2>/dev/null | head -1 | sed 's#.*/\(card[0-9]*\)-.*#\1#')
+if [ -n "$CARD" ] && [ ! -f /etc/X11/surface2/force-modesetting ] && [ -e /usr/lib/xorg/modules/drivers/opentegra_drv.so ]; then
+    sed "s#/dev/dri/card[0-9]*#/dev/dri/$CARD#" /etc/X11/surface2/opentegra.conf > "$T"
+else
+    cat /etc/X11/surface2/modesetting.conf > "$T"
+fi
+cmp -s "$T" "$D" || cp "$T" "$D"
+chmod 644 "$D"; rm -f "$T"

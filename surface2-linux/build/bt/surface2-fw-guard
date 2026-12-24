@@ -1,0 +1,15 @@
+#!/bin/sh
+# Boot-time guard for the Wi-Fi/BT firmware trial. While the marker exists and the trial firmware
+# is installed: no Wi-Fi link within 3 minutes -> restore the stock firmware and reboot.
+# Survives hard power cycles (it is a normal boot service, not a timer).
+M=/var/lib/surface2-fw-trial; F=/lib/firmware/mrvl
+[ -f $M ] || exit 0
+cmp -s $F/sd8797_uapsta.bin $F/sd8797_uapsta.bin.linux && exit 0
+i=0
+while [ $i -lt 36 ]; do
+    iw dev mlan0 link 2>/dev/null | grep -q SSID && { echo "fw-guard: wifi ok on trial firmware"; exit 0; }
+    i=$((i+1)); sleep 5
+done
+cp $F/sd8797_uapsta.bin.linux $F/sd8797_uapsta.bin; rm -f $M; sync
+echo "fw-guard: no wifi on trial firmware, stock restored, rebooting" > /dev/kmsg
+systemctl reboot

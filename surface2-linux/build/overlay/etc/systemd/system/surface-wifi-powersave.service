@@ -1,0 +1,9 @@
+[Unit]
+Description=Surface 2 mlan0 power save off
+After=sys-subsystem-net-devices-mlan0.device
+BindsTo=sys-subsystem-net-devices-mlan0.device
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/iw dev mlan0 set power_save off
+[Install]
+WantedBy=sys-subsystem-net-devices-mlan0.device

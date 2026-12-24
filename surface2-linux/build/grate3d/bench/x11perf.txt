@@ -1,0 +1,51 @@
+    6000000 reps @   0.0006 msec (1770000.0/sec): 10x10 rectangle
+    6000000 reps @   0.0006 msec (1720000.0/sec): 10x10 rectangle
+   12000000 trep @   0.0006 msec (1740000.0/sec): 10x10 rectangle
+      10000 reps @   0.3099 msec (  3230.0/sec): 500x500 rectangle
+      10000 reps @   0.3100 msec (  3230.0/sec): 500x500 rectangle
+      20000 trep @   0.3100 msec (  3230.0/sec): 500x500 rectangle
+     400000 reps @   0.0092 msec (108000.0/sec): 500-pixel line
+     400000 reps @   0.0092 msec (109000.0/sec): 500-pixel line
+     800000 trep @   0.0092 msec (109000.0/sec): 500-pixel line
+      10000 reps @   0.3082 msec (  3240.0/sec): Fill 300x300 trapezoid
+      10000 reps @   0.3102 msec (  3220.0/sec): Fill 300x300 trapezoid
+      20000 trep @   0.3092 msec (  3230.0/sec): Fill 300x300 trapezoid
+       4000 reps @   0.8390 msec (  1190.0/sec): Fill 300x300 aa trapezoid
+       4000 reps @   0.8454 msec (  1180.0/sec): Fill 300x300 aa trapezoid
+       8000 trep @   0.8422 msec (  1190.0/sec): Fill 300x300 aa trapezoid
+    7200000 reps @   0.0004 msec (2320000.0/sec): Char in 80-char line (6x13)
+    7200000 reps @   0.0004 msec (2310000.0/sec): Char in 80-char line (6x13)
+   14400000 trep @   0.0004 msec (2320000.0/sec): Char in 80-char line (6x13)
+     640000 reps @   0.0067 msec (148000.0/sec): Char in 30-char aa line (Charter 24)
+     640000 reps @   0.0067 msec (150000.0/sec): Char in 30-char aa line (Charter 24)
+    1280000 trep @   0.0067 msec (149000.0/sec): Char in 30-char aa line (Charter 24)
+     640000 reps @   0.0080 msec (126000.0/sec): Char in 30-char rgb line (Charter 24)
+     640000 reps @   0.0078 msec (129000.0/sec): Char in 30-char rgb line (Charter 24)
+    1280000 trep @   0.0079 msec (127000.0/sec): Char in 30-char rgb line (Charter 24)
+       5000 reps @   0.6180 msec (  1620.0/sec): Scroll 500x500 pixels
+       5000 reps @   0.6185 msec (  1620.0/sec): Scroll 500x500 pixels
+      10000 trep @   0.6182 msec (  1620.0/sec): Scroll 500x500 pixels
+      80000 reps @   0.0461 msec ( 21700.0/sec): Copy 10x10 from window to window
+      80000 reps @   0.0429 msec ( 23300.0/sec): Copy 10x10 from window to window
+     160000 trep @   0.0445 msec ( 22500.0/sec): Copy 10x10 from window to window
+       8000 reps @   0.6181 msec (  1620.0/sec): Copy 500x500 from window to window
+       8000 reps @   0.6179 msec (  1620.0/sec): Copy 500x500 from window to window
+      16000 trep @   0.6180 msec (  1620.0/sec): Copy 500x500 from window to window
+       8000 reps @   0.6181 msec (  1620.0/sec): Copy 500x500 from pixmap to window
+       8000 reps @   0.6181 msec (  1620.0/sec): Copy 500x500 from pixmap to window
+      16000 trep @   0.6181 msec (  1620.0/sec): Copy 500x500 from pixmap to window
+       1600 reps @   2.0228 msec (   494.0/sec): PutImage 500x500 square
+       1600 reps @   2.0221 msec (   495.0/sec): PutImage 500x500 square
+       3200 trep @   2.0224 msec (   494.0/sec): PutImage 500x500 square
+       3600 reps @   0.8718 msec (  1150.0/sec): ShmPutImage 500x500 square
+       3600 reps @   0.8835 msec (  1130.0/sec): ShmPutImage 500x500 square
+       7200 trep @   0.8777 msec (  1140.0/sec): ShmPutImage 500x500 square
+         80 reps @  74.5612 msec (    13.4/sec): GetImage 500x500 square
+         80 reps @  73.6188 msec (    13.6/sec): GetImage 500x500 square
+        160 trep @  74.0900 msec (    13.5/sec): GetImage 500x500 square
+      80000 reps @   0.0437 msec ( 22900.0/sec): Composite 10x10 from pixmap to window
+      80000 reps @   0.0440 msec ( 22700.0/sec): Composite 10x10 from pixmap to window
+     160000 trep @   0.0439 msec ( 22800.0/sec): Composite 10x10 from pixmap to window
+       8000 reps @   0.6181 msec (  1620.0/sec): Composite 500x500 from pixmap to window
+       8000 reps @   0.6181 msec (  1620.0/sec): Composite 500x500 from pixmap to window
+      16000 trep @   0.6181 msec (  1620.0/sec): Composite 500x500 from pixmap to window

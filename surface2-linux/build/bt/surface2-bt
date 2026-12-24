@@ -1,0 +1,10 @@
+#!/bin/sh
+# Surface 2 Bluetooth: the 88W8797's BT side sits on UART-D (/dev/ttyTHS1, 3 Mbaud, RTS/CTS) and
+# only exists with the Windows RT "FP62_WIN7 14.62.17.p215" combo firmware loaded by mwifiex.
+# Hold the power lines (PK4, PK2) high, give the chip a moment, then attach.
+# (btattach times out on HCI Reset here; hciattach works.)
+[ -e /dev/ttyTHS1 ] || { echo "no /dev/ttyTHS1 (kernel without UART-D on serial-tegra)"; exit 0; }
+dmesg | grep -q "mwifiex.*14\.62\.17\.p215" || { echo "Wi-Fi firmware without UART Bluetooth loaded"; exit 0; }
+gpioset -z -c gpiochip0 84=1 82=1
+sleep 2
+exec hciattach -n -s 3000000 /dev/ttyTHS1 any 3000000 flow

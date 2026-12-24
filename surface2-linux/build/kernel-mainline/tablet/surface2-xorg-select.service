@@ -1,0 +1,8 @@
+[Unit]
+Description=Select X driver config for the running kernel
+Before=lightdm.service display-manager.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/surface2-xorg-select
+[Install]
+WantedBy=multi-user.target
