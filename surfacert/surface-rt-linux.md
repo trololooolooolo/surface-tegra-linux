@@ -25,18 +25,18 @@
 
 ---
 
-## 1. Etap wspólny: jailbreak (wyłączenie Secure Boot, „Tegra jailbreak”)
+## 1. Etap wspólny: odblokowanie Secure Boot (metoda „Tegra”)
 
 Poradnik: https://windows-rt-devices.gitbook.io/windows/tools/tegra-jailbreak-usb
 
 **Warunki wstępne**
-- Na urządzeniu musi być **Windows RT 8 lub 8.1 bez aktualizacji wydanych po październiku 2016**, bo późniejsza poprawka blokuje exploit (film 1 [2:06–2:30]). Nie łącz urządzenia z internetem przed jailbreakiem (film 2 [6:14]).
+- Na urządzeniu musi być **Windows RT 8 lub 8.1 bez aktualizacji wydanych po październiku 2016**, bo późniejsza poprawka blokuje exploit (film 1 [2:06–2:30]). Nie łącz urządzenia z internetem przed odblokowaniem (film 2 [6:14]).
 - Jeśli system jest za nowy albo zainstalowano Windows 10, przywróć fabryczny obraz. Poradnik: https://windows-rt-devices.gitbook.io/windows/miscellaneous/bare-metal-recovery
 - Przyda się hub USB z klawiaturą i myszą, bo Touch Cover nie działa w menu bootowania (film 2 [5:59]).
 
 **Przygotowanie pendrive'a (na PC)**
 1. Sformatuj pendrive jako **FAT32**.
-2. Pobierz archiwum z poradnika Tegra jailbreak i rozpakuj **całą zawartość do katalogu głównego** pendrive'a.
+2. Pobierz archiwum z podlinkowanego poradnika i rozpakuj **całą zawartość do katalogu głównego** pendrive'a.
 
 **Wariant A: boot z USB (film 1 [2:37–3:49])**
 1. Podłącz pendrive, przytrzymaj głośność w dół i wciśnij power. Pojawi się Windows Boot Manager.
@@ -45,7 +45,7 @@ Poradnik: https://windows-rt-devices.gitbook.io/windows/tools/tegra-jailbreak-us
 4. Uruchom Windows, naciśnij `Win+R`, wpisz `msinfo32` i sprawdź, czy **Secure Boot State = Off**. Jeśli nie, powtórz kroki.
 
 **Wariant B: z poziomu Windows, gdy boot z USB nie działa (film 2 [8:32–11:04])**
-1. Na włączonym Windows RT uruchom z pendrive'a skrypt menu jailbreaka **jako administrator**.
+1. Na włączonym Windows RT uruchom z pendrive'a skrypt menu odblokowania **jako administrator**.
 2. Wybierz opcję **1** (Install Golden Keys), potem **B** (boot z USB), potem **R** (restart). W menu rozruchowym zatwierdź instalację Golden Keys.
 3. Ponownie uruchom skrypt jako administrator. Wybierz opcję **3** (Yahallo), potem **B**, potem restart, i zatwierdź instalację.
 4. Wyłącz urządzenie przyciskiem power i sprawdź w `msinfo32`, że Secure Boot jest wyłączony.
@@ -156,13 +156,13 @@ pmbootstrap install --disk=/dev/mmcblk0   # [DO WERYFIKACJI] dokładna składnia
 
 **Kolejność działań:**
 1. Sprawdź wersję Windows RT i stan aktualizacji. W razie potrzeby przywróć fabryczny obraz.
-2. Zrób jailbreak (sekcja 1) i sprawdź, czy Secure Boot jest wyłączony.
+2. Wykonaj odblokowanie Secure Boot (sekcja 1) i sprawdź, czy jest wyłączony.
 3. Wybierz ścieżkę A lub B. Do pracy w konsoli zalecana jest B.
 4. Przed każdym `dd` lub kopiowaniem na eMMC potwierdź urządzenie docelowe (`lsblk`).
 5. Wszystkie polecenia oznaczone **[DO WERYFIKACJI]** sprawdź w podlinkowanych poradnikach.
 
 **Pułapki:**
-- Za nowy Windows RT (aktualizacje po 10.2016) blokuje jailbreak.
+- Za nowy Windows RT (aktualizacje po 10.2016) blokuje exploit odblokowujący.
 - Plik kernela musi nazywać się dokładnie `zImage`.
 - Po przeniesieniu na eMMC trzeba zmienić root w `startup.nsh` na `/dev/mmcblk0p2`, inaczej system nie wystartuje.
 - Bez `srt-modules` nie będzie Wi‑Fi w Raspberry Pi OS.

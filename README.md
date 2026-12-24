@@ -40,3 +40,16 @@ Większość skryptów respektuje zmienne środowiskowe (np. `LAPTOP`, `SSH_KEY`
 
 Duże artefakty (obrazy ISO/eMMC, rozpakowane rootfs, firmware, klony powyższych
 repozytoriów) **nie są** w tym repo — patrz `.gitignore`.
+
+## NOTICE / DISCLAIMER
+
+- Materiały własne do **badań i nauki na własnym sprzęcie**. Brak gwarancji;
+  używasz na własną odpowiedzialność. Modyfikacja urządzenia może je uszkodzić
+  i unieważnić gwarancję.
+- To repozytorium **nie redystrybuuje** żadnego oprogramowania, firmware ani
+  kluczy Microsoftu. Narzędzia osób trzecich są jedynie **linkowane** do ich
+  oryginalnych, publicznych źródeł.
+- „Microsoft", „Surface", „Windows", „Tegra" i „NVIDIA" to znaki towarowe ich
+  właścicieli; używane wyłącznie opisowo (nominatywnie) do wskazania sprzętu.
+  Ten projekt nie jest powiązany z Microsoftem ani NVIDIA i nie jest przez nie
+  wspierany.
