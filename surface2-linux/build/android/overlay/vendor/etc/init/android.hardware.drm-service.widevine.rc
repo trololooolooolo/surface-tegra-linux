@@ -1,0 +1,13 @@
+# Widevine L3 DRM HAL (AIDL android.hardware.drm.IDrmFactory/widevine), Rockchip Android 13 SDK prebuilt,
+# armv7-a-neon cortex-a7 (runs on Tegra 4). No liboemcrypto.so in /vendor -> the CDM uses its built-in L3.
+# Surface 2 overlay, see build/android/overlay/README.md and build/android/research/widevine.md.
+on property:init.svc.mediadrm=running
+    mkdir /data/vendor/mediadrm 0770 media mediadrm
+
+service vendor.drm-widevine-hal /vendor/bin/hw/android.hardware.drm-service.widevine
+    interface aidl android.hardware.drm.IDrmFactory/widevine
+    class hal
+    user media
+    group media mediadrm drmrpc system
+    ioprio rt 4
+    task_profiles ProcessCapacityHigh

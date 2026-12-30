@@ -1,0 +1,325 @@
+grate: textures from imported buffers whose pitch is not the one the texture unit derives from the width are sampled through a copy.
+The texture unit has no pitch register: rows are width x bpp aligned to 16 bytes (power-of-two sizes) or 64 bytes. Android's gralloc (minigbm) pads rows to 256 bytes, e.g. 80x80 RGBA icons with a 512-byte stride (hwui hardware bitmaps) and 29x31 navigation bar icons with 256; sampled directly they come out as stripes of misplaced rows.
+Such resources (resource_from_handle) get a shadow resource with the hardware pitch; before a draw that samples one, the 2D unit copies the buffer into it when it may have changed (flush = frame boundary, CPU write, draw or clear into it - a global epoch). Render targets keep using the buffer itself (RT_PARAMS has a pitch). The 2D copy is split out of grate_blit as gr2d_copy.
+
+--- a/src/gallium/drivers/grate/grate_context.c
++++ b/src/gallium/drivers/grate/grate_context.c
+@@ -102,6 +102,10 @@
+ {
+    grate_flush_batch(grate_context(pcontext));
+ 
++   /* a frame boundary: other processes and contexts may write the buffers
++    * that are sampled through copies (grate_update_shadows) from now on */
++   grate_shadow_invalidate();
++
+    /* everything has run by now, so the fence is one that is already done */
+    if (pfence) {
+       pcontext->screen->fence_reference(pcontext->screen, pfence, NULL);
+--- a/src/gallium/drivers/grate/grate_draw.c
++++ b/src/gallium/drivers/grate/grate_draw.c
+@@ -359,6 +359,18 @@
+       return;
+    }
+ 
++   /* textures sampled through copies with the right pitch: the copies are
++    * made now, by the 2D unit, before this draw joins the job */
++   grate_update_shadows(context);
++
++   /* drawing into a buffer that is sampled through copies elsewhere makes
++    * those stale */
++   for (unsigned i = 0; i < context->framebuffer.base.nr_cbufs; i++) {
++      struct pipe_surface *cb = context->framebuffer.base.cbufs[i];
++      if (cb && grate_resource(cb->texture)->needs_shadow)
++         grate_shadow_invalidate();
++   }
++
+    /* a draw is a few hundred words, a few thousand with the longest
+     * programs and all constants */
+    if (stream->status != GRATE_STREAM_FREE &&
+--- a/src/gallium/drivers/grate/grate_resource.c
++++ b/src/gallium/drivers/grate/grate_resource.c
+@@ -9,10 +9,11 @@
+ #include "util/u_memory.h"
+ #include "util/u_pack_color.h"
+ #include "util/u_transfer.h"
+-#include "util/u_inlines.h"
++#include "util/u_atomic.h"
+ 
+ #include "grate_common.h"
+ #include "grate_context.h"
++#include "grate_program.h"
+ #include "grate_resource.h"
+ #include "grate_screen.h"
+ #include "grate_stream.h"
+@@ -88,6 +89,8 @@
+    drm_tegra_bo_unref(resource->bo);
+    if (resource->stencil_bo)
+       drm_tegra_bo_unref(resource->stencil_bo);
++   if (resource->shadow)
++      grate_resource_destroy(pscreen, &resource->shadow->b);
+    FREE(resource);
+ }
+ 
+@@ -120,6 +123,9 @@
+    if (!ptrans)
+       return NULL;
+ 
++   if ((usage & PIPE_MAP_WRITE) && resource->needs_shadow)
++      grate_shadow_invalidate();
++
+    /* see grate_evict_cpu_cache(): stale lines out before a read, dirty
+     * ones out before the next job */
+    if (grate_evict_enabled()) {
+@@ -232,6 +238,16 @@
+    }
+ }
+ 
++unsigned
++grate_texture_pitch(unsigned width, unsigned height, enum pipe_format format)
++{
++   /* measured: the texture unit expects rows of power-of-two textures
++    * aligned to 16 bytes and of all others to 64 bytes */
++   return align(width * util_format_get_blocksize(format),
++                util_is_power_of_two_nonzero(width) &&
++                util_is_power_of_two_nonzero(height) ? 16 : 64);
++}
++
+ static struct pipe_resource *
+ grate_screen_resource_create(struct pipe_screen *pscreen,
+                              const struct pipe_resource *template)
+@@ -263,11 +279,8 @@
+          height = align(height, 16);
+       }
+       else
+-         /* measured: the texture unit expects rows of power-of-two textures
+-          * aligned to 16 bytes and of all others to 64 bytes */
+-         resource->pitch = align(resource->pitch,
+-                                 util_is_power_of_two_nonzero(template->width0) &&
+-                                 util_is_power_of_two_nonzero(template->height0) ? 16 : 64);
++         resource->pitch = grate_texture_pitch(template->width0, template->height0,
++                                               template->format);
+ 
+       flags = DRM_TEGRA_GEM_CREATE_BOTTOM_UP;
+    }
+@@ -349,6 +362,12 @@
+    resource->pitch = handle->stride;
+    resource->format = format;
+ 
++   /* the texture unit would read rows of another length: sample a copy */
++   if (template->target == PIPE_TEXTURE_2D || template->target == PIPE_TEXTURE_RECT)
++      resource->needs_shadow = !util_format_is_depth_or_stencil(template->format) &&
++         resource->pitch != grate_texture_pitch(template->width0, template->height0,
++                                                template->format);
++
+    return &resource->b;
+ }
+ 
+@@ -439,26 +458,15 @@
+    return true;
+ }
+ 
++/* plain copy of a w x h rectangle by the 2D unit (bytes, no conversion) */
+ static void
+-grate_blit(struct pipe_context *pcontext, const struct pipe_blit_info *info)
++gr2d_copy(struct grate_context *context,
++          struct grate_resource *dst, unsigned dx, unsigned dy,
++          struct grate_resource *src, unsigned sx, unsigned sy,
++          unsigned w, unsigned h)
+ {
+-   int err, value;
+-   struct grate_context *context = grate_context(pcontext);
+    struct grate_channel *gr2d = context->gr2d;
+-   struct grate_resource *dst, *src;
+-
+-   if (blit_needs_conversion(info)) {
+-      if (grate_blit_cpu(pcontext, info))
+-         return;
+-      fprintf(stderr, "grate: blit %s -> %s %dx%d -> %dx%d not converted\n",
+-              util_format_short_name(info->src.format),
+-              util_format_short_name(info->dst.format),
+-              info->src.box.width, info->src.box.height,
+-              info->dst.box.width, info->dst.box.height);
+-   }
+-
+-   dst = grate_resource(info->dst.resource);
+-   src = grate_resource(info->src.resource);
++   int err, value;
+ 
+    /* the 2D unit is another channel: what was drawn so far goes first */
+    grate_flush_batch(context);
+@@ -518,13 +526,13 @@
+ 
+    grate_stream_push(&gr2d->stream, src->pitch);            /* 0x033 - srcst */
+ 
+-   value = info->dst.box.height << 16 | info->dst.box.width;
++   value = h << 16 | w;
+    grate_stream_push(&gr2d->stream, value);                 /* 0x038 - dstsize */
+ 
+-   value = info->src.box.y << 16 | info->src.box.x;
++   value = sy << 16 | sx;
+    grate_stream_push(&gr2d->stream, value);                 /* 0x039 - srcps */
+ 
+-   value = info->dst.box.y << 16 | info->dst.box.x;
++   value = dy << 16 | dx;
+    grate_stream_push(&gr2d->stream, value);                 /* 0x03a - dstps */
+ 
+    grate_stream_end(&gr2d->stream);
+@@ -532,6 +540,86 @@
+    grate_stream_flush(&gr2d->stream);
+ }
+ 
++static void
++grate_blit(struct pipe_context *pcontext, const struct pipe_blit_info *info)
++{
++   struct grate_context *context = grate_context(pcontext);
++   struct grate_resource *dst, *src;
++
++   if (blit_needs_conversion(info)) {
++      if (grate_blit_cpu(pcontext, info))
++         return;
++      fprintf(stderr, "grate: blit %s -> %s %dx%d -> %dx%d not converted\n",
++              util_format_short_name(info->src.format),
++              util_format_short_name(info->dst.format),
++              info->src.box.width, info->src.box.height,
++              info->dst.box.width, info->dst.box.height);
++   }
++
++   dst = grate_resource(info->dst.resource);
++   src = grate_resource(info->src.resource);
++
++   gr2d_copy(context, dst, info->dst.box.x, info->dst.box.y,
++             src, info->src.box.x, info->src.box.y,
++             info->dst.box.width, info->dst.box.height);
++   if (dst->needs_shadow)
++      grate_shadow_invalidate();
++}
++
++unsigned grate_shadow_epoch;
++
++void
++grate_shadow_invalidate(void)
++{
++   p_atomic_inc(&grate_shadow_epoch);
++}
++
++void
++grate_update_shadows(struct grate_context *context)
++{
++   uint32_t mask = context->fshader ? context->fshader->info.sampler_mask : 0;
++
++   for (unsigned i = 0; i < ARRAY_SIZE(context->views); i++) {
++      const struct pipe_sampler_view *view = context->views[i];
++
++      if (!(mask & (1 << i)) || !view || !view->texture)
++         continue;
++
++      struct grate_resource *res = grate_resource(view->texture);
++      if (!res->needs_shadow)
++         continue;
++
++      unsigned epoch = p_atomic_read(&grate_shadow_epoch);
++      if (res->shadow && res->shadow_valid && res->shadow_epoch == epoch)
++         continue;
++
++      if (!res->shadow) {
++         struct pipe_resource tmpl = res->b;
++         tmpl.bind = PIPE_BIND_SAMPLER_VIEW;
++         tmpl.last_level = 0;
++         tmpl.usage = PIPE_USAGE_DEFAULT;
++         struct pipe_resource *p =
++            context->base.screen->resource_create(context->base.screen, &tmpl);
++         if (!p) {
++            fprintf(stderr, "grate: no copy of a %ux%u texture with pitch %u, "
++                    "it is sampled with wrong rows\n",
++                    res->b.width0, res->b.height0, res->pitch);
++            res->needs_shadow = 0;
++            continue;
++         }
++         /* contexts of one process can share the resource (EGLImage) */
++         if (p_atomic_cmpxchg(&res->shadow, NULL, grate_resource(p)) != NULL)
++            context->base.screen->resource_destroy(context->base.screen, p);
++      }
++
++      /* read the epoch first: a change during the copy makes it stale */
++      gr2d_copy(context, res->shadow, 0, 0, res, 0, 0,
++                res->b.width0, res->b.height0);
++      res->shadow_epoch = epoch;
++      res->shadow_valid = 1;
++   }
++}
++
+ static uint32_t
+ pack_color(enum pipe_format format, const float *rgba)
+ {
+@@ -613,6 +701,8 @@
+      uint32_t fill_value, int blocksize,
+      unsigned dstx, unsigned dsty, unsigned width, unsigned height)
+ {
++   if (dst->needs_shadow)
++      grate_shadow_invalidate();
+    return fill_bo(gr2d, dst->bo, dst->pitch, dst->tiled, fill_value, blocksize,
+                   dstx, dsty, width, height);
+ }
+--- a/src/gallium/drivers/grate/grate_resource.h
++++ b/src/gallium/drivers/grate/grate_resource.h
+@@ -13,6 +13,17 @@
+    unsigned int stencil_pitch;
+    unsigned int tiled : 1;
+    unsigned int format : 5;
++   /* An imported buffer whose rows are not laid out the way the texture unit
++    * derives them from the width (grate_texture_pitch; the unit has no pitch
++    * register). Android's gralloc pads rows to 256 bytes: an 80x80 RGBA icon
++    * has a 512-byte stride where the unit reads 320. Such a texture is sampled
++    * from a copy with the expected pitch, made by the 2D unit before a draw
++    * whenever the buffer may have changed since the last copy (see
++    * grate_update_shadows). */
++   unsigned int needs_shadow : 1;
++   unsigned int shadow_valid : 1;
++   unsigned int shadow_epoch;
++   struct grate_resource *shadow;
+ };
+ 
+ static inline struct grate_resource *
+@@ -24,6 +35,31 @@
+ int
+ grate_pixel_format(enum pipe_format format);
+ 
++/* row pitch in bytes the texture unit uses for a width x height texture */
++unsigned
++grate_texture_pitch(unsigned width, unsigned height, enum pipe_format format);
++
++/* The contents of buffers that need a shadow copy may have changed: by a
++ * flush (frame boundary; other processes and contexts write such buffers
++ * between them), a CPU write or a draw into one. Every copy made before is
++ * stale afterwards. */
++extern unsigned grate_shadow_epoch;
++void
++grate_shadow_invalidate(void);
++
++struct grate_context;
++/* bring the copies of the bound textures that need one up to date; called
++ * before a draw is put into the job (the 2D copy sends the job so far) */
++void
++grate_update_shadows(struct grate_context *context);
++
++/* the buffer the texture unit reads for this resource */
++static inline struct drm_tegra_bo *
++grate_texture_bo(const struct grate_resource *res)
++{
++   return res->needs_shadow && res->shadow ? res->shadow->bo : res->bo;
++}
++
+ /* 32-bit colour stored R,G,B,A in memory (DRM ABGR8888/XBGR8888, Android
+  * RGBA_8888/RGBX_8888); the other 32-bit colour formats are B,G,R,A */
+ static inline bool
+--- a/src/gallium/drivers/grate/grate_state.c
++++ b/src/gallium/drivers/grate/grate_state.c
+@@ -784,7 +784,7 @@
+       }
+ 
+       grate_stream_push(stream, host1x_opcode_incr(TGR3D_TEXTURE_POINTER(i), 1));
+-      grate_stream_push_reloc(stream, res->bo, 0);
++      grate_stream_push_reloc(stream, grate_texture_bo(res), 0);
+ 
+       grate_stream_push(stream, host1x_opcode_incr(TGR3D_TEXTURE_DESC1(i), 2));
+       grate_stream_push(stream, desc1);

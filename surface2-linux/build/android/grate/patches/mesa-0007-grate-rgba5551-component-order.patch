@@ -1,0 +1,16 @@
+grate: PIPE_FORMAT_A1B5G5R5_UNORM (R in bits 15..11, A in bit 0) is the hardware RGBA5551, not B5G5R5A1.
+Measured with eglt's texture matrix: every GL_RGBA/GL_UNSIGNED_SHORT_5_5_5_1 texture came out with scrambled channels; st now picks A1B5G5R5 (its second choice for GL_RGB5_A1).
+
+--- a/src/gallium/drivers/grate/grate_resource.c
++++ b/src/gallium/drivers/grate/grate_resource.c
+@@ -205,7 +205,9 @@
+       return TGR3D_PIXEL_FORMAT_LA88;
+    case PIPE_FORMAT_B5G6R5_UNORM:
+       return TGR3D_PIXEL_FORMAT_RGB565;
+-   case PIPE_FORMAT_B5G5R5A1_UNORM:
++   case PIPE_FORMAT_A1B5G5R5_UNORM:
++      /* measured: R in bits 15..11, A in bit 0 (GL's UNSIGNED_SHORT_5_5_5_1),
++       * not B5G5R5A1; RGBA4444 on the other hand is B4G4R4A4 */
+       return TGR3D_PIXEL_FORMAT_RGBA5551;
+    case PIPE_FORMAT_B4G4R4A4_UNORM:
+       return TGR3D_PIXEL_FORMAT_RGBA4444;

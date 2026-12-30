@@ -1,0 +1,375 @@
+grate/android: YUV EGLImages (camera preview in YV12, also I420/NV12) can be sampled; a YUV buffer that still cannot be imported gives a black image instead of a failed eglCreateImage.
+SurfaceFlinger's RenderEngine aborted ("Unable to generate SkImage. isTextureValid:0") on the first camera preview buffer (HAL YV12, 640x480, minigbm pitch 1024) and Android restarted: the driver could not sample YUV at all and the EGL found no usable plane layout.
+- EGL (platform_android.c):
+  * get_native_buffer_fds: at most 3 fds; a handle with more fds than planes, or invalid extra fds, means one buffer for all planes (minigbm handles carry one fd per plane slot, unused ones -1);
+  * cros_get_buffer_info is not used for a YUV buffer described as one plane;
+  * gralloc0 lock_ycbcr of gralloc.gbm returns no layout for minigbm YV12 (y = cb = cr, cstride 0): Android's YV12 definition is used then (Y, Cr, Cb; chroma stride ALIGN(ystride/2, 16)), which is what minigbm allocates (with grate/gralloc/patch-minigbm-yv12.py also what it reports);
+  * table entry {YV12, Cb first, step 1} -> DRM_FORMAT_YUV420;
+  * the first four YUV buffers and failing YUV imports are logged;
+  * if the image still fails, a zeroed XBGR8888 image of the same size is returned (black layer, no abort).
+- dri2.c: a YUV format the driver claims for sampling gets its plane resources in the format's order (Y,U,V also for YVU420).
+- st_cb_eglimage.c: such an image is an RGBX texture to GL (there is no mesa_format for planar YUV).
+- grate: IYUV/NV12 are sampler-only formats; their imported planes (offsets allowed) are sampled through the shadow mechanism of 0008, the shadow being B8G8R8X8 converted on the CPU (BT.601 full range, the camera HAL decodes JPEG) from the read-only cached mapping before a draw whenever the epoch changed. Debug: GRATE_YUV_DUMP=<file> / mesa.grate.yuv.dump writes the first converted buffer once.
+--- a/src/egl/drivers/dri2/platform_android.c
++++ b/src/egl/drivers/dri2/platform_android.c
+@@ -78,6 +78,10 @@
+    { HAL_PIXEL_FORMAT_YCbCr_420_888, YCbCr, 1, DRM_FORMAT_YUV420 },
+    { HAL_PIXEL_FORMAT_YCbCr_420_888, YCrCb, 1, DRM_FORMAT_YVU420 },
+    { HAL_PIXEL_FORMAT_YV12,          YCrCb, 1, DRM_FORMAT_YVU420 },
++   /* minigbm (gbm_mesa) reports YV12 buffers with Cb before Cr (camera HAL
++    * preview buffers): the planes are taken from the offsets below, so this
++    * is simply the other plane order */
++   { HAL_PIXEL_FORMAT_YV12,          YCbCr, 1, DRM_FORMAT_YUV420 },
+    /* HACK: See droid_create_image_from_prime_fds() and
+     * https://issuetracker.google.com/32077885. */
+    { HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED, YCbCr, 2, DRM_FORMAT_NV12 },
+@@ -175,10 +179,12 @@
+     * to be first. Access it directly to avoid a dependency on specific
+     * gralloc versions.
+     */
+-   for (int i = 0; i < handle->numFds; i++)
++   /* at most 3 (minigbm handles carry more fds than planes) */
++   int n = handle->numFds < 3 ? handle->numFds : 3;
++   for (int i = 0; i < n; i++)
+       fds[i] = handle->data[i];
+ 
+-   return handle->numFds;
++   return n;
+ }
+ 
+ #ifdef HAVE_DRM_GRALLOC
+@@ -224,6 +230,26 @@
+    }
+    dri2_dpy->gralloc->unlock(dri2_dpy->gralloc, buf->handle);
+ 
++   static int logged;
++   if (logged < 4) {
++      logged++;
++      _eglLog(_EGL_WARNING, "YUV buffer %dx%d format 0x%x: y %p cb %p cr %p ystride %zu cstride %zu chroma_step %zu",
++              buf->width, buf->height, buf->format, ycbcr.y, ycbcr.cb, ycbcr.cr,
++              ycbcr.ystride, ycbcr.cstride, ycbcr.chroma_step);
++   }
++
++   /* minigbm gbm_mesa describes YV12 as one plane (Cb/Cr offset and stride 0)
++    * although it allocates room for all three: take Android's definition of
++    * YV12 (Y, then Cr, then Cb, chroma rows of ALIGN(ystride / 2, 16) bytes) */
++   if (buf->format == HAL_PIXEL_FORMAT_YV12 && ycbcr.cb == ycbcr.cr &&
++       ycbcr.cstride == 0 && ycbcr.ystride) {
++      size_t cstride = ALIGN(ycbcr.ystride / 2, 16);
++      ycbcr.cr = (uint8_t *)ycbcr.y + ycbcr.ystride * buf->height;
++      ycbcr.cb = (uint8_t *)ycbcr.cr + cstride * (buf->height / 2);
++      ycbcr.cstride = cstride;
++      ycbcr.chroma_step = 1;
++   }
++
+    chroma_order = ((size_t)ycbcr.cr < (size_t)ycbcr.cb) ? YCrCb : YCbCr;
+ 
+    /* .chroma_step is the byte distance between the same chroma channel
+@@ -273,7 +299,10 @@
+     * the single-fd case cannot happen.  So handle eithe single
+     * fd or fd-per-plane case:
+     */
+-   if (num_fds == 1) {
++   /* one buffer for all planes unless there is a valid fd per plane
++    * (minigbm: more fds than planes, the extra ones -1 or another buffer) */
++   if (num_fds == 1 || num_fds != out_buf_info->num_planes ||
++       fds[1] < 0 || (out_buf_info->num_planes == 3 && fds[2] < 0)) {
+       out_buf_info->fds[1] = out_buf_info->fds[0] = fds[0];
+       if (out_buf_info->num_planes == 3)
+          out_buf_info->fds[2] = fds[0];
+@@ -387,6 +416,10 @@
+        dri2_dpy->gralloc->perform(dri2_dpy->gralloc,
+                                   CROS_GRALLOC_DRM_GET_BUFFER_INFO,
+                                   buf->handle, &info) == 0) {
++      /* minigbm gbm_mesa: YUV buffers described as one plane; let
++       * get_yuv_buffer_info work out the layout */
++      if (info.num_fds > 1 && info.stride[1] == 0)
++         return -EINVAL;
+       *out_buf_info = (struct buffer_info){
+          .width = buf->width,
+          .height = buf->height,
+@@ -416,17 +449,28 @@
+                                     struct buffer_info *buf_info,
+                                     void *priv)
+ {
+-   unsigned error;
++   unsigned error = 0;
+ 
+    if (dri2_dpy->image->base.version >= 15 &&
+        dri2_dpy->image->createImageFromDmaBufs2 != NULL) {
+-      return dri2_dpy->image->createImageFromDmaBufs2(
++      __DRIimage *img = dri2_dpy->image->createImageFromDmaBufs2(
+          dri2_dpy->dri_screen, buf_info->width, buf_info->height,
+          buf_info->drm_fourcc, buf_info->modifier, buf_info->fds,
+          buf_info->num_planes, buf_info->pitches, buf_info->offsets,
+          buf_info->yuv_color_space, buf_info->sample_range,
+          buf_info->horizontal_siting, buf_info->vertical_siting, &error,
+          priv);
++      if (!img && buf_info->num_planes > 1) {
++         static int logged;
++         if (logged++ < 4)
++            _eglLog(_EGL_WARNING, "YUV image %dx%d fourcc %.4s planes %d fds %d/%d/%d "
++                    "offsets %d/%d/%d pitches %d/%d/%d failed: error %u",
++                    buf_info->width, buf_info->height, (const char *)&buf_info->drm_fourcc,
++                    buf_info->num_planes, buf_info->fds[0], buf_info->fds[1], buf_info->fds[2],
++                    buf_info->offsets[0], buf_info->offsets[1], buf_info->offsets[2],
++                    buf_info->pitches[0], buf_info->pitches[1], buf_info->pitches[2], error);
++      }
++      return img;
+    }
+ 
+    return dri2_dpy->image->createImageFromDmaBufs(
+@@ -1153,6 +1197,22 @@
+       dri_image = droid_create_image_from_name(disp, buf, buf);
+ #endif
+ 
++   /* A YUV buffer the driver cannot sample (format/layout not handled):
++    * SurfaceFlinger's RenderEngine aborts when the image of a layer buffer
++    * cannot be created, which restarts all of Android. Hand out a black
++    * image of the same size instead (fresh buffers are zeroed). */
++   if (dri_image == NULL && is_yuv(buf->format)) {
++      struct dri2_egl_display *dri2_dpy = dri2_egl_display(disp);
++      static int warned;
++      if (!warned++)
++         _eglLog(_EGL_WARNING, "YUV buffer %dx%d format 0x%x not importable, "
++                 "showing black instead", buf->width, buf->height, buf->format);
++      dri_image = dri2_dpy->image->createImage(dri2_dpy->dri_screen,
++                                               buf->width, buf->height,
++                                               __DRI_IMAGE_FORMAT_XBGR8888,
++                                               0, buf);
++   }
++
+    if (dri_image) {
+ #if ANDROID_API_LEVEL >= 26
+       AHardwareBuffer_acquire(ANativeWindowBuffer_getHardwareBuffer(buf));
+--- a/src/gallium/frontends/dri/dri2.c
++++ b/src/gallium/frontends/dri/dri2.c
+@@ -944,8 +944,12 @@
+          templ.format = map->pipe_format;
+       assert(templ.format != PIPE_FORMAT_NONE);
+ 
++      /* a YUV format the driver samples itself (grate: converted to RGB
++       * before a draw) gets its planes in the format's order, Y,U,V, also
++       * for fourccs that store V first (YVU420) */
++      bool plane_order = use_lowered || util_format_is_yuv(map->pipe_format);
+       tex = pscreen->resource_from_handle(pscreen,
+-               &templ, &whandle[use_lowered ? map->planes[i].buffer_index : i],
++               &templ, &whandle[plane_order ? map->planes[i].buffer_index : i],
+                PIPE_HANDLE_USAGE_FRAMEBUFFER_WRITE);
+       if (!tex) {
+          pipe_resource_reference(&img->texture, NULL);
+--- a/src/mesa/state_tracker/st_cb_eglimage.c
++++ b/src/mesa/state_tracker/st_cb_eglimage.c
+@@ -356,6 +356,11 @@
+          unreachable("unexpected emulated format");
+          break;
+       }
++   } else if (util_format_is_yuv(stimg->format)) {
++      /* sampled by the driver itself as RGB (grate converts the planes
++       * before a draw); there is no mesa_format for the planar formats */
++      texFormat = MESA_FORMAT_R8G8B8X8_UNORM;
++      texObj->RequiredTextureImageUnits = 1;
+    } else {
+       texFormat = st_pipe_format_to_mesa_format(stimg->format);
+       /* Use previously derived internalformat as specified by
+--- a/src/gallium/drivers/grate/grate_resource.h
++++ b/src/gallium/drivers/grate/grate_resource.h
+@@ -24,6 +24,13 @@
+    unsigned int shadow_valid : 1;
+    unsigned int shadow_epoch;
+    struct grate_resource *shadow;
++   /* One plane of an imported YUV buffer (EGLImage of a camera preview or
++    * video frame: PIPE_FORMAT_IYUV = Y,U,V planes or NV12 = Y,UV; the planes
++    * are chained through b.next, the head is the Y plane). The texture unit
++    * cannot read YUV: the head is sampled from an RGB shadow (B8G8R8X8) that
++    * the CPU converts from the planes whenever they may have changed. */
++   unsigned int yuv : 1;
++   unsigned int yuv_offset;
+ };
+ 
+ static inline struct grate_resource *
+--- a/src/gallium/drivers/grate/grate_resource.c
++++ b/src/gallium/drivers/grate/grate_resource.c
+@@ -388,8 +388,11 @@
+    pipe_reference_init(&resource->b.reference, 1);
+    resource->b.screen = pscreen;
+ 
+-   format = grate_pixel_format(template->format);
+-   if (format < 0 || handle->offset != 0) {
++   bool yuv = template->format == PIPE_FORMAT_IYUV ||
++              template->format == PIPE_FORMAT_NV12;
++
++   format = yuv ? TGR3D_PIXEL_FORMAT_RGBA8888 : grate_pixel_format(template->format);
++   if (format < 0 || (handle->offset != 0 && !yuv)) {
+       FREE(resource);
+       return NULL;
+    }
+@@ -412,6 +415,13 @@
+    resource->pitch = handle->stride;
+    resource->format = format;
+ 
++   if (yuv) {
++      resource->yuv = 1;
++      resource->yuv_offset = handle->offset;
++      resource->needs_shadow = 1;
++      return &resource->b;
++   }
++
+    /* the texture unit would read rows of another length: sample a copy */
+    if (template->target == PIPE_TEXTURE_2D || template->target == PIPE_TEXTURE_RECT)
+       resource->needs_shadow = !util_format_is_depth_or_stencil(template->format) &&
+@@ -809,6 +819,110 @@
+    p_atomic_inc(&grate_shadow_epoch);
+ }
+ 
++static inline uint8_t
++clamp_u8(int v)
++{
++   return v < 0 ? 0 : v > 255 ? 255 : v;
++}
++
++/* Planes of an imported YUV image (head = Y) into its B,G,R,X shadow, on the
++ * CPU. BT.601 full range (JFIF): the camera HAL decodes MJPEG, whose samples
++ * are full range. Returns false if a plane cannot be mapped. */
++/* CPU view of a plane: the read-only cached mapping (synced) if there is one */
++static uint8_t *
++yuv_plane_map(struct grate_resource *p, bool *wc)
++{
++   void *m;
++
++   *wc = false;
++   if (!drm_tegra_bo_map_read(p->bo, &m))
++      return (uint8_t *)m + p->yuv_offset;
++   if (!drm_tegra_bo_map(p->bo, &m)) {
++      *wc = true;
++      return (uint8_t *)m + p->yuv_offset;
++   }
++   return NULL;
++}
++
++static bool
++grate_convert_yuv(struct grate_context *context, struct grate_resource *res)
++{
++   struct grate_resource *pu = res->b.next ? grate_resource(res->b.next) : NULL;
++   struct grate_resource *pv = pu && pu->b.next ? grate_resource(pu->b.next) : NULL;
++   bool nv12 = res->b.format == PIPE_FORMAT_NV12;
++   struct grate_resource *dst = res->shadow;
++   struct grate_resource *pl[3] = { res, pu, nv12 ? NULL : pv };
++   uint8_t *src[3] = { NULL, NULL, NULL };
++   bool wc[3] = { false, false, false };
++   bool ok = false;
++   void *m;
++
++   if (!pu || (!nv12 && !pv))
++      return false;
++
++   for (unsigned i = 0; i < 3; i++)
++      if (pl[i] && !(src[i] = yuv_plane_map(pl[i], &wc[i])))
++         goto out;
++
++   /* the shadow may still be read by a job of the previous frame */
++   if (grate_stream_uses_bo(&context->gr3d->stream, dst->bo))
++      grate_flush_batch(context);
++   if (grate_stream_busy_uses_bo(&context->gr3d->stream, dst->bo))
++      grate_stream_idle(&context->gr3d->stream);
++   if (drm_tegra_bo_map(dst->bo, &m))
++      goto out;
++
++   const unsigned w = res->b.width0, h = res->b.height0;
++   const unsigned cstep = nv12 ? 2 : 1;
++   for (unsigned y = 0; y < h; y++) {
++      const uint8_t *yr = src[0] + y * res->pitch;
++      const uint8_t *ur = src[1] + (y >> 1) * pu->pitch;
++      const uint8_t *vr = nv12 ? ur + 1 : src[2] + (y >> 1) * pv->pitch;
++      uint32_t *dr = (uint32_t *)((uint8_t *)m + y * dst->pitch);
++
++      for (unsigned x = 0; x < w; x += 2) {
++         const int u = ur[(x >> 1) * cstep] - 128;
++         const int v = vr[(x >> 1) * cstep] - 128;
++         const int rv = 359 * v, guv = -88 * u - 183 * v, bu = 454 * u;
++
++         for (unsigned k = 0; k < 2 && x + k < w; k++) {
++            const int c = yr[x + k] << 8;
++            dr[x + k] = 0xff000000u |
++                        (uint32_t)clamp_u8((c + rv + 128) >> 8) << 16 |
++                        (uint32_t)clamp_u8((c + guv + 128) >> 8) << 8 |
++                        clamp_u8((c + bu + 128) >> 8);
++         }
++      }
++   }
++   drm_tegra_bo_unmap(dst->bo);
++   ok = true;
++
++   /* debug: GRATE_YUV_DUMP=<file> (Android: mesa.grate.yuv.dump) writes the
++    * first converted image's buffer once: a text header line, then the bytes
++    * of the Y plane's buffer object from the Y offset on */
++   static int dumped;
++   const char *dump = os_get_option("GRATE_YUV_DUMP");
++   if (dump && *dump && !dumped) {
++      FILE *f = fopen(dump, "wb");
++      dumped = 1;
++      if (f) {
++         fprintf(f, "%s %ux%u pitch %u/%u/%u offset %u/%u/%u same_bo %d/%d size %u\n",
++                 util_format_short_name(res->b.format), w, h, res->pitch, pu->pitch,
++                 pv ? pv->pitch : 0, res->yuv_offset, pu->yuv_offset,
++                 pv ? pv->yuv_offset : 0, pu->bo == res->bo, pv && pv->bo == res->bo,
++                 res->pitch * h * 3 / 2);
++         /* Y, Cr and Cb of an Android YV12 buffer (Y pitch x 1.5 rows) */
++         fwrite(src[0], 1, res->pitch * h * 3 / 2, f);
++         fclose(f);
++      }
++   }
++out:
++   for (unsigned i = 0; i < 3; i++)
++      if (wc[i])
++         drm_tegra_bo_unmap(pl[i]->bo);
++   return ok;
++}
++
+ void
+ grate_update_shadows(struct grate_context *context)
+ {
+@@ -830,6 +944,9 @@
+ 
+       if (!res->shadow) {
+          struct pipe_resource tmpl = res->b;
++         tmpl.next = NULL;
++         if (res->yuv)
++            tmpl.format = PIPE_FORMAT_B8G8R8X8_UNORM;
+          tmpl.bind = PIPE_BIND_SAMPLER_VIEW;
+          tmpl.last_level = 0;
+          tmpl.usage = PIPE_USAGE_DEFAULT;
+@@ -848,8 +965,18 @@
+       }
+ 
+       /* read the epoch first: a change during the copy makes it stale */
+-      gr2d_copy(context, res->shadow, 0, 0, res, 0, 0,
+-                res->b.width0, res->b.height0);
++      if (res->yuv) {
++         if (!grate_convert_yuv(context, res)) {
++            static bool warned;
++            if (!warned) {
++               warned = true;
++               fprintf(stderr, "grate: YUV image %ux%u not converted\n",
++                       res->b.width0, res->b.height0);
++            }
++         }
++      } else
++         gr2d_copy(context, res->shadow, 0, 0, res, 0, 0,
++                   res->b.width0, res->b.height0);
+       res->shadow_epoch = epoch;
+       res->shadow_valid = 1;
+    }
+--- a/src/gallium/drivers/grate/grate_screen.c
++++ b/src/gallium/drivers/grate/grate_screen.c
+@@ -601,6 +601,10 @@
+    if (sample_count > 1)
+       return false;
+ 
++   /* YUV images are only sampled, from an RGB copy (grate_update_shadows) */
++   if (format == PIPE_FORMAT_IYUV || format == PIPE_FORMAT_NV12)
++      return target != PIPE_BUFFER && !(usage & ~PIPE_BIND_SAMPLER_VIEW);
++
+    if (target != PIPE_BUFFER &&
+        (usage & (PIPE_BIND_RENDER_TARGET | PIPE_BIND_DEPTH_STENCIL |
+                  PIPE_BIND_SAMPLER_VIEW | PIPE_BIND_DISPLAY_TARGET |

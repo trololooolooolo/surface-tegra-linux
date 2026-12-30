@@ -1,0 +1,51 @@
+#!/bin/bash
+# android-boot: boot native Android ONCE, then come back to Ubuntu.
+#   android-boot           checks, writes "android" to /android/next, `kswitch try <efi>`, reboot
+#   android-boot --check   only the checks; changes nothing
+# The Android kernel's initramfs consumes /android/next (one-shot). Without it, or on any
+# error, the same kernel boots Ubuntu. kswitch's test entry is itself one-shot, so a hang or a
+# hard power cycle always ends on the default kernel.
+set -euo pipefail
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+A=/android
+EFI=${ANDROID_EFI:-$A/kernel/boot-android.efi}
+CHECK=0; [ "${1:-}" = --check ] && CHECK=1
+fail=0
+ok()  { echo "  ok    $*"; }
+bad() { echo "  FAIL  $*"; fail=1; }
+echo "android-boot checks:"
+for f in $A/system.img $A/vendor.img "$EFI" $A/sidecar/run.sh $A/sidecar/bin/busybox \
+	$A/overlay/vendor/upper/waydroid.prop $A/overlay/vendor/upper/lib/hw/hwcomposer.drm.so; do
+	[ -f "$f" ] && ok "$f" || bad "missing $f"
+done
+if [ -f $A/kernel/config ]; then
+	grep -q '^CONFIG_INITRAMFS_SOURCE=".\+"' $A/kernel/config && ok "kernel has a built-in initramfs" \
+		|| bad "$A/kernel/config: kernel built without INITRAMFS (would boot Ubuntu directly)"
+	KREL=$(cat $A/kernel/kernel.release 2>/dev/null || true)
+	for m in tegra-drm panel-samsung-ltl106hl02 mwifiex_sdio; do
+		[ -n "$KREL" ] && grep -q "/$m\.ko:" $A/modules/$KREL/modules.dep 2>/dev/null \
+			&& ok "module $m for $KREL" || bad "module $m missing in $A/modules/${KREL:-?}"
+	done
+else bad "missing $A/kernel/config (deploy.sh copies it with the kernel)"; fi
+cap=""
+for p in /sys/class/power_supply/*; do
+	[ "$(cat $p/type 2>/dev/null)" = Battery ] && cap=$(cat $p/capacity 2>/dev/null) && break
+done
+if [ -z "$cap" ]; then bad "battery capacity unknown"
+elif [ "$cap" -gt 30 ]; then ok "battery $cap %"; else bad "battery $cap % (need > 30 %)"; fi
+[ -x /usr/local/sbin/kswitch ] && ok "kswitch present" || bad "no /usr/local/sbin/kswitch"
+if grep -q ' /boot/efi ' /proc/mounts; then
+	[ -f /boot/efi/test-try.efi ] && ok "kswitch test entry set up" || bad "run 'kswitch setup' first"
+	[ -f /boot/efi/s2-mainline-accel.dtb ] && ok "ESP has s2-mainline-accel.dtb" || bad "ESP lacks s2-mainline-accel.dtb"
+	if [ -f $A/kernel/s2-mainline-accel.dtb ] && ! cmp -s $A/kernel/s2-mainline-accel.dtb /boot/efi/s2-mainline-accel.dtb; then
+		echo "  WARN  ESP s2-mainline-accel.dtb differs from the Android kernel build's DTB"
+	fi
+fi
+[ -e $A/stay ] && echo "  WARN  $A/stay exists: the sidecar will NOT reboot back automatically"
+[ $fail = 0 ] || { echo "not booting Android"; exit 1; }
+[ $CHECK = 1 ] && { echo "checks passed (--check: nothing changed)"; exit 0; }
+echo android > $A/next; sync
+kswitch try "$EFI" || { rm -f $A/next; sync; echo "kswitch try failed, /android/next removed"; exit 1; }
+sync
+echo "rebooting into Android (one-shot); watchdog: $(sed -n 's/^MAX_MINUTES=//p' $A/config 2>/dev/null || echo 12) min"
+systemctl reboot

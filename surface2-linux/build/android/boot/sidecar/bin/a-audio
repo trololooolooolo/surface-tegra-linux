@@ -1,0 +1,36 @@
+#!/bin/bash
+# a-audio [status]        sidecar sound server state (daemons, sink, streams, ALSA, mixer route)
+# a-audio pw CMD...       run a PipeWire/Pulse client with the sidecar's environment
+#                         (a-audio pw wpctl status; a-audio pw pw-record --target s2-wm8962-out x.wav)
+# a-audio start | stop    start android_audio now if it is not running / stop it until the next start
+# a-audio restart         restart pipewire (wireplumber and pipewire-pulse follow); a-audio route
+[ "$(id -u)" = 0 ] || exec sudo -n "$0" "$@"
+A=/android; SB=$A/sidecar; R=/proc/1/root; BB=$SB/bin/busybox
+LOGD=$(cat /run/sidecar/logd 2>/dev/null); [ -d "$LOGD" ] || LOGD=$(ls -d $A/logs/[0-9]* | tail -n 1)
+. $SB/lib.sh; . $SB/audio.sh
+audio_env
+case "${1:-status}" in
+pw) shift; exec "$@";;
+start)
+	[ -e $A/no-audio ] && { echo "/android/no-audio present (and the null HAL is selected at boot)"; exit 1; }
+	audio_running && { echo "android_audio already running (pid $(cat $AUD_RUN/pid))"; exit 0; }
+	pgrep -x -l 'pipewire|wireplumber|pipewire-pulse' && { echo "stray daemons above: a-audio stop first"; exit 1; }
+	export A SB R BB LOGD
+	setsid -f bash -c '. $SB/lib.sh; . $SB/audio.sh; android_audio' < /dev/null >> "$LOGD/sidecar.log" 2>&1
+	echo "started (log: $LOGD/sidecar.log, $LOGD/audio-*.log)";;
+stop)
+	mkdir -p $AUD_RUN; touch $AUD_RUN/stop; pkill -x pipewire-pulse; pkill -x wireplumber; pkill -x pipewire
+	for i in 1 2 3 4 5 6 7 8; do audio_running || break; sleep 1; done
+	audio_running && echo "android_audio still running" || echo stopped;;
+restart) pkill -x pipewire && echo "pipewire killed, the loops restart all three in ~3 s";;
+route) audio_route;;
+status)
+	audio_running && echo "android_audio pid $(cat $AUD_RUN/pid)" || echo "android_audio not running"
+	ps -o pid,pcpu,rss,etimes,args -C pipewire,wireplumber,pipewire-pulse
+	echo "--- socket"; ls -ln $R$AUD_PULSE/ 2>&1
+	echo "--- wpctl status"; timeout 5 wpctl status 2>&1 | sed -n '/^Audio/,/^Video/p'
+	echo "--- ALSA"; for f in /proc/asound/card$AUD_CARD/pcm0[pc]/sub0/status; do echo "$f: $(head -n 1 $f)"; done
+	echo "--- mixer"; for c in iface=CARD,name='Headphone Jack' 'Speaker Switch' 'Speaker Volume' 'Headphone Switch' 'Headphone Volume' 'Digital Playback Volume' 'Input Mode' 'Digital Capture Volume'; do
+		printf '%-24s %s\n' "$c" "$(case $c in iface=*) amixer -c $AUD_CARD cget "$c";; *) amixer -c $AUD_CARD cget name="$c";; esac | sed -n 's/.*: values=//p')"; done;;
+*) sed -n '2,6p' "$0"; exit 1;;
+esac

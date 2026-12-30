@@ -1,0 +1,46 @@
+--- a/src/egl/drivers/dri2/platform_android.c	2026-12-27 14:37:05.986627116 +0100
++++ b/src/egl/drivers/dri2/platform_android.c	2026-12-27 14:37:05.995627222 +0100
+@@ -42,6 +42,7 @@
+ #include "util/compiler.h"
+ #include "util/os_file.h"
+ #include "util/libsync.h"
++#include "util/os_misc.h"
+ 
+ #include "loader.h"
+ #include "egl_dri2.h"
+@@ -966,8 +967,18 @@
+ droid_query_buffer_age(_EGLDisplay *disp, _EGLSurface *surface)
+ {
+    struct dri2_egl_surface *dri2_surf = dri2_egl_surface(surface);
++   int ret;
+ 
+-   if (update_buffers(dri2_surf) < 0) {
++   /* Dequeueing may wait in eglClientWaitSyncKHR when the window's consumer
++    * lives in this process and releases buffers with EGL fences; that call
++    * takes the display mutex we hold here. Release it around the dequeue, as
++    * droid_window_enqueue_buffer() does around the queue. This is what lets
++    * EXT_buffer_age go without ANDROID_native_fence_sync (see below). */
++   mtx_unlock(&disp->Mutex);
++   ret = update_buffers(dri2_surf);
++   mtx_lock(&disp->Mutex);
++
++   if (ret < 0) {
+       _eglError(EGL_BAD_ALLOC, "droid_query_buffer_age");
+       return -1;
+    }
+@@ -1741,6 +1752,15 @@
+    if (disp->Extensions.ANDROID_native_fence_sync) {
+       disp->Extensions.EXT_buffer_age = EGL_TRUE;
+    } else {
++      /* Without buffer age hwui (and every other toolkit) repaints the whole
++       * window for each frame, however small the change. The deadlock the
++       * comment above is about is avoided in droid_query_buffer_age(), so
++       * offer the extension anyway; GRATE_BUFFER_AGE=off
++       * (mesa.grate.buffer.age) restores the old behaviour. */
++      disp->Extensions.EXT_buffer_age =
++         os_get_option("GRATE_BUFFER_AGE") == NULL ||
++         (strcmp(os_get_option("GRATE_BUFFER_AGE"), "off") &&
++          strcmp(os_get_option("GRATE_BUFFER_AGE"), "0"));
+       /* disable KHR_partial_update that might have been enabled in
+        * dri2_setup_screen
+        */

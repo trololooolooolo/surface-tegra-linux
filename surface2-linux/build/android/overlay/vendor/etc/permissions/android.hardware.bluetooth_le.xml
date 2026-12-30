@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Bluetooth Low Energy (the 88W8797 is a BT 4.0 controller). android.hardware.bluetooth comes from the image. -->
+<permissions>
+    <feature name="android.hardware.bluetooth_le" />
+</permissions>

@@ -1,0 +1,106 @@
+diff -ruN a/src/egl/meson.build b/src/egl/meson.build
+--- a/src/egl/meson.build	2026-12-26 14:51:16.982627358 +0100
++++ b/src/egl/meson.build	2026-12-26 14:51:16.983627371 +0100
+@@ -203,8 +203,7 @@
+   link_args : [ld_args_bsymbolic, ld_args_gc_sections],
+   dependencies : [deps_for_egl, dep_dl, dep_libdrm, dep_clock, dep_thread, idep_mesautil],
+   install : true,
+-  version : egl_lib_version,
+-  soversion : egl_lib_soversion,
++  kwargs : with_platform_android ? {} : {'version' : egl_lib_version, 'soversion' : egl_lib_soversion},
+   name_prefix : 'lib', # even on windows
+   vs_module_defs : egl_def
+ )
+diff -ruN a/src/gallium/targets/dri/meson.build b/src/gallium/targets/dri/meson.build
+--- a/src/gallium/targets/dri/meson.build	2026-12-26 14:51:17.009627693 +0100
++++ b/src/gallium/targets/dri/meson.build	2026-12-26 14:51:17.011627718 +0100
+@@ -38,7 +38,8 @@
+ endif
+ 
+ libgallium_dri = shared_library(
+-  'gallium_dri',
++  # Android: libgallium_dri.so is the vendor's (Mesa 26) megadriver, use our own soname
++  with_platform_android ? 'gallium' + get_option('gles-lib-suffix') + '_dri' : 'gallium_dri',
+   files('target.c'),
+   include_directories : [
+     inc_include, inc_src, inc_mapi, inc_mesa, inc_gallium, inc_gallium_aux, inc_util, inc_gallium_drivers,
+diff -ruN a/src/mapi/es1api/meson.build b/src/mapi/es1api/meson.build
+--- a/src/mapi/es1api/meson.build	2026-12-26 14:51:16.999627569 +0100
++++ b/src/mapi/es1api/meson.build	2026-12-26 14:51:17.001627594 +0100
+@@ -41,6 +41,11 @@
+              '--compiler_id', cc.get_argument_syntax(), '--cpu_family', host_machine.cpu_family()]
+ )
+ 
++# Android: unversioned soname (the EGL loader opens lib<API>_<suffix>.so by file name)
++_ver_kw = {}
++if not with_platform_android
++  _ver_kw = {'soversion' : host_machine.system() == 'windows' ? '' : '1', 'version' : '1.1.0', 'darwin_versions' : '3.0.0'}
++endif
+ libglesv1_cm = shared_library(
+   'GLESv1_CM' + get_option('gles-lib-suffix'),
+   ['../entry.c', es1_glapi_mapi_tmp_h],
+@@ -57,9 +62,7 @@
+   include_directories : [inc_src, inc_include, inc_mapi],
+   link_with : libglapi,
+   dependencies : [dep_thread, dep_libdrm, dep_m, dep_dl, idep_mesautilc11],
+-  soversion : host_machine.system() == 'windows' ? '' : '1',
+-  version : '1.1.0',
+-  darwin_versions  : '3.0.0',
++  kwargs : _ver_kw,
+   name_prefix : 'lib',
+   install : true,
+ )
+diff -ruN a/src/mapi/es2api/meson.build b/src/mapi/es2api/meson.build
+--- a/src/mapi/es2api/meson.build	2026-12-26 14:51:16.990627457 +0100
++++ b/src/mapi/es2api/meson.build	2026-12-26 14:51:16.991627470 +0100
+@@ -41,6 +41,11 @@
+              '--compiler_id', cc.get_argument_syntax(), '--cpu_family', host_machine.cpu_family()]
+ )
+ 
++# Android: unversioned soname (the EGL loader opens lib<API>_<suffix>.so by file name)
++_ver_kw = {}
++if not with_platform_android
++  _ver_kw = {'soversion' : host_machine.system() == 'windows' ? '' : '2', 'version' : '2.0.0', 'darwin_versions' : '3.0.0'}
++endif
+ libgles2 = shared_library(
+   'GLESv2' + get_option('gles-lib-suffix'),
+   ['../entry.c', es2_glapi_mapi_tmp_h],
+@@ -57,9 +62,7 @@
+   include_directories : [inc_src, inc_include, inc_mapi],
+   link_with : libglapi,
+   dependencies : [dep_thread, dep_libdrm, dep_m, dep_dl, idep_mesautilc11],
+-  soversion : host_machine.system() == 'windows' ? '' : '2',
+-  version : '2.0.0',
+-  darwin_versions : '3.0.0',
++  kwargs : _ver_kw,
+   name_prefix : 'lib',
+   install : true,
+ )
+diff -ruN a/src/mapi/shared-glapi/meson.build b/src/mapi/shared-glapi/meson.build
+--- a/src/mapi/shared-glapi/meson.build	2026-12-26 14:51:16.974627259 +0100
++++ b/src/mapi/shared-glapi/meson.build	2026-12-26 14:51:16.975627272 +0100
+@@ -41,8 +41,13 @@
+   _glapi_c_args += ['-D_GLAPI_DLL_EXPORTS']
+ endif
+ 
++# Android: unversioned soname and a name that cannot clash with the vendor's libglapi.so
++_glapi_ver_kw = {}
++if not with_platform_android
++  _glapi_ver_kw = {'soversion' : host_machine.system() == 'windows' ? '' : '0', 'version' : '0.0.0'}
++endif
+ libglapi = shared_library(
+-  'glapi',
++  'glapi' + (with_platform_android ? get_option('gles-lib-suffix') : ''),
+   [files_mapi_glapi, files_mapi_util, shared_glapi_mapi_tmp_h],
+   c_args : [
+     _glapi_c_args,
+@@ -55,8 +60,7 @@
+   link_args : [ld_args_gc_sections],
+   include_directories : [inc_src, inc_include, inc_mapi],
+   dependencies : [dep_thread, dep_selinux, idep_mesautilc11],
+-  soversion : host_machine.system() == 'windows' ? '' : '0',
+-  version : '0.0.0',
++  kwargs : _glapi_ver_kw,
+   name_prefix : 'lib',
+   install : true,
+ )

@@ -1,0 +1,74 @@
+# Surface 2 native boot: undo what is specific to Waydroid's LXC host / Wayland session.
+# Parsed after /system/etc/init/init.waydroid.rc and the other /vendor/etc/init files
+# (init parses /system first, then /vendor, each directory in sorted order), so the
+# "override" stanzas below win. Keep in sync with build/android/overlay/README.md.
+
+on early-init
+    # No usable 3D for Tegra 4 in this Mesa: GBM allocates dumb buffers through kms_swrast on
+    # the KMS node (gralloc.gbm.device), EGL renders with llvmpipe and copies through gralloc
+    # (pure swrast, opens no DRM node, so it cannot steal DRM master from the composer).
+    export GBM_ALWAYS_SOFTWARE 1
+    export LIBGL_ALWAYS_SOFTWARE 1
+    export MESA_ANDROID_NO_KMS_SWRAST 1
+
+# Composer: init.waydroid.rc runs it as "user host" with --desktop_file_hint for
+# hwcomposer.waydroid; here it loads hwcomposer.drm.so (ro.hardware.hwcomposer=drm).
+service vendor.hwcomposer-2-1 /vendor/bin/hw/android.hardware.graphics.composer@2.1-service
+    override
+    interface android.hardware.graphics.composer@2.1::IComposer default
+    class hal animation
+    user system
+    group graphics drmrpc
+    capabilities SYS_NICE
+    onrestart restart surfaceflinger
+    task_profiles ServiceCapacityLow
+
+# Gralloc 4 (minigbm_gbm_mesa) unconditionally; the VINTF fragments in etc/vintf/manifest/ are
+# replaced statically, so this does not depend on the ro.hardware.gralloc early-init trigger.
+service vendor.graphics.allocator-4-0 /vendor/bin/hw/android.hardware.graphics.allocator@4.0-service.minigbm_gbm_mesa
+    override
+    interface android.hardware.graphics.allocator@4.0::IAllocator default
+    class hal animation
+    user system
+    group graphics drmrpc
+    capabilities SYS_NICE
+    onrestart restart surfaceflinger
+    task_profiles ServiceCapacityLow
+
+service vendor.gralloc-2-0 /vendor/bin/hw/android.hardware.graphics.allocator@2.0-service
+    override
+    class hal animation
+    user system
+    group graphics drmrpc
+    disabled
+
+# Audio HAL: init.waydroid.rc runs it as "user host" (PulseAudio on the host). Stock vendor
+# definition (the process ends up uid 1000 / gid 1041 audioserver). ro.hardware.audio.primary=waydroid
+# loads audio.primary.waydroid.so, which talks to the sidecar's pipewire-pulse through
+# /run/user/1000/pulse/native (boot/sidecar/audio.sh); "default" = null HAL (/android/no-audio).
+service vendor.audio-hal /vendor/bin/hw/android.hardware.audio.service
+    override
+    class hal
+    user audioserver
+    group audio camera drmrpc inet media mediadrm net_bt net_bt_admin net_bw_acct wakelock context_hub
+    capabilities BLOCK_SUSPEND SYS_NICE
+    rlimit rtprio 10 10
+    ioprio rt 4
+    task_profiles ProcessCapacityHigh HighPerformance
+    onrestart restart audioserver
+
+# Binary does not exist in this vendor (init.waydroid.rc defines it); keep it from being started.
+service vendor.audio-hal-2-0 /vendor/bin/hw/android.hardware.audio@2.0-service
+    override
+    class hal
+    user audioserver
+    oneshot
+    disabled
+
+# init.waydroid.rc defines a legacy camera provider whose binary is absent; disable it
+# (the external USB camera provider @2.7 from the vendor stays).
+service vendor.camera-provider-2-4 /vendor/bin/hw/android.hardware.camera.provider@2.4-service
+    override
+    class hal
+    user cameraserver
+    disabled

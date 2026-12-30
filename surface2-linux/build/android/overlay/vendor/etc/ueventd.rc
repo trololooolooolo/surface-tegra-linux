@@ -1,0 +1,9 @@
+# Surface 2 (tegra-drm) additions; imported by /system/etc/ueventd.rc, which already gives
+# /dev/dri/* 0666 root graphics, input, snd and dma_heap/system rules.
+/dev/dma_heap/linux,cma   0666   system   graphics
+/dev/dma_heap/reserved    0666   system   graphics
+/dev/sw_sync              0666   system   graphics
+# V4L2 nodes (tegra-vde, VI raw outputs, s2cam's MJPEG v4l2loopback nodes): the external camera HAL runs as
+# cameraserver (group camera); the system rules have no /dev/video* entry
+/dev/video*               0660   system   camera
+/dev/media*               0660   system   camera

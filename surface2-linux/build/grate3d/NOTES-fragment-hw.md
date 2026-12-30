@@ -83,3 +83,7 @@ shows the code NVIDIA generates (Tegra 2/3 format; `unknown0` = alu_buffer_size,
 - **Unresolved:** memory controller errors `idxsrd: read @0x0284… EMEM address decode error` (reading indices/vertices from an address below RAM) appear in bursts while scrolling in WebKit and in glmark `jellyfish`; without visible effects and without hangs.
 - **Buffers (CMA):** `CmaFree` in `/proc/meminfo` does not say how much the GPU uses — the kernel fills the CMA area with movable memory and frees it on demand; look at `cma_alloc_fail` in `/proc/vmstat`. The free-buffer cache in `drm/tegra_bo_cache.c`: at most 24 MB, size classes by 1/8 from 256 KiB, large buffers do not linger 60 s, after a `GEM_CREATE` error a flush and a second try.
 - **Video in WebKit (GPU mode):** the green stripe on the right (64 px of row padding from the decoder) is not the driver but `libgstgl` on GLES 2 — a fixed copy in `/opt/grate/lib`, see `build/gst-gl/`. The driver must keep reporting `GL_EXT_unpack_subimage`.
+
+## Addendum 2026-12-26 (Android, `build/android/grate/`, patch `mesa-0003`)
+
+- **R,G,B,A byte order in memory:** a texture in format 0xd (RGBA8888) over R,G,B,A memory gives true RGBA in TEX (just as 0xe does over B,G,R,A). Render target 0xd stores and loads `r2.l, r2.h, r3.l, r3.h` (read: `r0.l…r1.h`) exactly in memory byte order, so for an R,G,B,A target a program variant without the R/B swap is enough (`grate_fp_key.dst_rgba`). Measured with the `eglt` dma-buf tests (ABGR/XBGR/ARGB/XRGB8888, copy and src-over, difference ≤ 2).

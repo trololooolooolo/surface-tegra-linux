@@ -6,11 +6,22 @@ tablets:
 | Project | Device | SoC | APX PID | Boot method |
 |---|---|---|---|---|
 | [`surfacert/`](surfacert/) | Surface RT | Tegra 3 (tegra30) | `0955:7130` | APX/RCM → fusée → U-Boot → kernel from SD |
-| [`surface2-linux/`](surface2-linux/) | Surface 2 | Tegra 4 (tegra114) | `0955:7335` | UEFI (Secure Boot off) → EFI-stub kernel 5.17 → eMMC |
+| [`surface2-linux/`](surface2-linux/) | Surface 2 | Tegra 4 (tegra114) | `0955:7335` | UEFI (Secure Boot off) → EFI-stub kernel (5.17, now mainline 7.4-rc5) → eMMC |
 
 These are **personal tools and notes** — not a ready-made distribution. They describe
 a specific setup (a VM driving a laptop that acts as the USB host for a tablet in APX
 mode), so treat the scripts as a starting point to adapt to your own network/hardware.
+
+## Android (Surface 2, experimental)
+
+`surface2-linux/build/android/` boots **native Android 13** (LineageOS 20, the Waydroid `waydroid_arm`
+images) on the Surface 2 **next to Ubuntu**, from files on the Ubuntu partition, as a one-shot boot of a
+second 7.4-rc5 kernel build (Rust binder, built-in initramfs). A helper ("sidecar") from the Ubuntu root
+provides Wi-Fi, sound and a root ssh on port 2222. With our port of the grate Mesa driver Android renders on the
+Tegra 4 GPU (GLES 2.0); sound, Bluetooth (pairing untested), both cameras, Google Play and Widevine L3
+(Netflix at 540p) work, with known gaps (no screen-off/suspend, Play Protect uncertified, SELinux off). Done on
+one tablet only. Requirements, third-party inputs (not redistributed), build and install steps:
+[`surface2-linux/INSTALL.md`](surface2-linux/INSTALL.md).
 
 ## ⚠️ Hardware safety
 A Tegra payload is SoC-specific. **A tegra30 (RT) payload must NEVER reach a

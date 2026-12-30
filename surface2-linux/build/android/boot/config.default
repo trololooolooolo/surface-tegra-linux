@@ -1,0 +1,9 @@
+# /android/config - read (never sourced) by the initramfs and the sidecar. KEY=VALUE per line.
+# Minutes after kernel start until the sidecar reboots back to Ubuntu (unless /android/stay exists).
+MAX_MINUTES=12
+# Property file in /vendor (overlay upper) bound over /vendor/waydroid.prop:
+#   waydroid.prop (Mesa llvmpipe, default) | waydroid.prop.angle (plan B: ANGLE on Vulkan pastel)
+PROPS=waydroid.prop
+# Images (paths on the Ubuntu root)
+SYSTEM_IMG=/android/system.img
+VENDOR_IMG=/android/vendor.img

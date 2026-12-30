@@ -1,0 +1,120 @@
+#!/bin/busybox sh
+# Surface 2 dual-boot initramfs for the Android-capable 7.4 kernel.
+#
+# Default is Ubuntu: unless /android/next on the Ubuntu root contains "android", this only
+# mounts the root fs and switch_roots into /sbin/init, i.e. the kernel boots Ubuntu as before.
+# One-shot Android: /android/next is deleted (and synced) first, then this script plays the
+# role of Waydroid's LXC host (mounts, /dev, binderfs), starts the sidecar (watchdog, logs,
+# Wi-Fi + sshd on port 2222) from the Ubuntu rootfs and switch_roots into Android's /init.
+# Any fatal error on the Android path reboots; the next boot is Ubuntu again.
+#
+# S2_DRYRUN=1 (test only, see test/dryrun-on-tablet.sh): run on the live Ubuntu inside a
+# private mount namespace + chroot; no module loading, no sysfs writes, no switch_root,
+# /android/next is neither required nor deleted.
+
+/bin/busybox mkdir -p /proc /sys /dev /host /a /bin /sbin /usr/bin /usr/sbin
+/bin/busybox mount -t proc -o nosuid,nodev,noexec proc /proc
+/bin/busybox --install -s
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+umask 022
+mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
+mount -t devtmpfs -o mode=0755,nosuid devtmpfs /dev
+
+DRY=${S2_DRYRUN:-0}
+NSEXEC=0; [ "$DRY" = 2 ] && { DRY=1; NSEXEC=1; }   # 2 = dry run that finally execs Android init (pid namespace test)
+ROOTDEV=/dev/mmcblk0p2
+H=/host                 # Ubuntu root while still in the initramfs
+A=/a                    # Android root (system.img)
+X=$A/mnt_extra          # tmpfs, root-only (0700): vendor lower, generated props, Ubuntu root
+HX=$X/host              # Ubuntu root after the move; /mnt_extra/host as seen after switch_root
+FWPATH=/mnt_extra/host/usr/lib/firmware   # firmware dir as the kernel resolves it later
+GR=/sys/devices/soc0/50000000.host1x
+LOGF=/initramfs.log     # in-RAM until the boot log directory exists
+
+up() { read -r u _ 2>/dev/null < /proc/uptime; echo "$u"; }
+log() {
+	echo "s2-initramfs: $*" 2>/dev/null > /dev/kmsg
+	echo "s2-initramfs: $*" 2>/dev/null > /dev/console
+	echo "[$(up)] $*" 2>/dev/null >> "$LOGF"
+	return 0
+}
+run() {  # run + log a command, return its status
+	out=$("$@" 2>&1); rc=$?
+	[ $rc -eq 0 ] && log "ok: $*" || log "FAILED($rc): $* :: $out"
+	return $rc
+}
+
+boot_ubuntu() {
+	log "-> Ubuntu ($*)"
+	if [ "$DRY" = 1 ]; then log "dry run: would switch_root $H /sbin/init"; exit 0; fi
+	if grep -q " $H " /proc/mounts && { [ -e $H/sbin/init ] || [ -L $H/sbin/init ]; }; then
+		for m in dev proc sys; do mount --move /$m $H/$m 2>/dev/null || umount -l /$m; done
+		exec switch_root $H /sbin/init
+	fi
+	echo "s2-initramfs: Ubuntu root not usable, rebooting in 10 s" > /dev/console
+	sleep 10; reboot -f
+}
+
+fatal() {
+	log "FATAL: $*"
+	log "mounts at failure:"; cat /proc/self/mountinfo >> "$LOGF" 2>/dev/null
+	sync
+	if [ "$DRY" = 1 ]; then log "dry run: would reboot -f"; exit 1; fi
+	sleep 5; sync; reboot -f
+	sleep 30; echo b > /proc/sysrq-trigger
+}
+
+cfg() {  # cfg KEY DEFAULT -> value from /android/config (KEY=VALUE lines, never sourced)
+	v=$(sed -n "s/^[[:space:]]*$1=//p" $H/android/config 2>/dev/null | tail -n 1 | tr -d "\"'")
+	echo "${v:-$2}"
+}
+
+modfile() {  # modfile DIR NAME -> path of NAME.ko under DIR (modules.dep first, then find)
+	m=$(sed -n "s#^\([^:]*/$2\.ko\):.*#\1#p" "$1/modules.dep" 2>/dev/null | head -n 1)
+	[ -n "$m" ] && [ -f "$1/$m" ] && { echo "$1/$m"; return 0; }
+	m=$(find "$1" -name "$2.ko" 2>/dev/null | head -n 1)
+	[ -n "$m" ] && { echo "$m"; return 0; }
+	return 1
+}
+loadmod() {  # loadmod NAME: insmod NAME (and its modules.dep dependencies) once
+	n=$(echo "$1" | tr - _)
+	grep -q "^$n " /proc/modules && { log "module $1 already loaded"; return 0; }
+	for d in $H/android/modules/$KREL $H/lib/modules/$KREL $H/usr/local/lib/surface2-accel/$KREL; do
+		f=$(modfile "$d" "$1") || continue
+		deps=$(sed -n "s#^[^:]*/$1\.ko:##p" "$d/modules.dep" 2>/dev/null | head -n 1)
+		rev=""; for x in $deps; do rev="$x $rev"; done   # last dependency loads first
+		for x in $rev; do
+			xn=$(basename "$x" .ko | tr - _)
+			grep -q "^$xn " /proc/modules || run insmod "$d/$x"
+		done
+		run insmod "$f"; return $?
+	done
+	log "module $1 not found for $KREL"; return 1
+}
+
+# ---------------------------------------------------------------- root fs + mode decision
+log "start, kernel $(uname -r), dry=$DRY"
+i=0
+while [ ! -b $ROOTDEV ] && [ $i -lt 300 ]; do usleep 100000; i=$((i+1)); done
+[ -b $ROOTDEV ] || boot_ubuntu "$ROOTDEV did not appear in 30 s"
+mount -t ext4 -o rw $ROOTDEV $H || boot_ubuntu "mount $ROOTDEV failed"
+
+if [ "$DRY" != 1 ]; then
+	next=$(head -c 64 $H/android/next 2>/dev/null | tr -d ' \t\r\n')
+	if [ "$next" != android ]; then
+		[ -e $H/android/next ] && log "/android/next contains '$next', ignored"
+		boot_ubuntu "one-shot Android not requested"
+	fi
+	rm -f $H/android/next; sync
+	[ -e $H/android/next ] && boot_ubuntu "could not delete /android/next"
+	log "one-shot Android boot: /android/next consumed"
+fi
+
+# ---------------------------------------------------------------- Android path
+# The Android path lives in a separate script so it can be changed without rebuilding the kernel:
+# /android/boot/init.android on the Ubuntu root wins over the copy built into this initramfs.
+S=/init.android
+[ "$DRY" != 1 ] && [ -f $H/android/boot/init.android ] && S=$H/android/boot/init.android
+log "android path script: $S"
+. $S
+fatal "android path script returned"

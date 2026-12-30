@@ -1,0 +1,212 @@
+grate: R8G8B8A8/R8G8B8X8 (DRM ABGR8888/XBGR8888, Android RGBA_8888/RGBX_8888) as texture and render target.
+Fragment programs keyed on the render-target channel order (grate_fp_key.dst_rgba), texture format 0xd for R,G,B,A memory,
+CPU conversion in pipe->blit between the two orders (glReadPixels/glCopyTexImage). BGRA targets unchanged.
+
+diff -ruN a/src/gallium/drivers/grate/fp/tgsi.c b/src/gallium/drivers/grate/fp/tgsi.c
+--- a/src/gallium/drivers/grate/fp/tgsi.c	2026-12-23 11:34:31.507825281 +0100
++++ b/src/gallium/drivers/grate/fp/tgsi.c	2026-12-26 15:14:49.833807479 +0100
+@@ -1803,9 +1803,12 @@
+ static void
+ load_fb(struct fpc *c)
+ {
+-   /* the target is BGRA: r0.l = B, r0.h = G, r1.l = R, r1.h = A */
+-   static const int8_t fb_reg[4] = { 1, 0, 0, 1 };
++   /* the pixel arrives in memory order: for BGRA r0.l = B, r0.h = G,
++    * r1.l = R, r1.h = A; for RGBA r0.l = R, r0.h = G, r1.l = B, r1.h = A */
++   static const int8_t fb_reg_bgra[4] = { 1, 0, 0, 1 };
++   static const int8_t fb_reg_rgba[4] = { 0, 0, 1, 1 };
+    static const int8_t fb_part[4] = { 1, 2, 1, 2 };
++   const int8_t *fb_reg = c->key->dst_rgba ? fb_reg_rgba : fb_reg_bgra;
+ 
+    evict_row(c, 0);
+    if (!c->failed)
+@@ -2456,9 +2459,12 @@
+ static void
+ emit_output(struct fpc *c)
+ {
+-   /* the render target is BGRA: r2.l = B, r2.h = G, r3.l = R, r3.h = A */
+-   static const int8_t out_reg[4] = { 3, 2, 2, 3 };
++   /* the store writes r2.l, r2.h, r3.l, r3.h in memory order: for BGRA
++    * r2.l = B, r2.h = G, r3.l = R, r3.h = A; for RGBA R, G, B, A */
++   static const int8_t out_reg_bgra[4] = { 3, 2, 2, 3 };
++   static const int8_t out_reg_rgba[4] = { 2, 2, 3, 3 };
+    static const int8_t out_part[4] = { 1, 2, 1, 2 };
++   const int8_t *out_reg = c->key->dst_rgba ? out_reg_rgba : out_reg_bgra;
+    struct gop g[4];
+ 
+    for (int i = 0; i < 4; i++) {
+diff -ruN a/src/gallium/drivers/grate/grate_compiler.h b/src/gallium/drivers/grate/grate_compiler.h
+--- a/src/gallium/drivers/grate/grate_compiler.h	2026-12-23 11:57:29.462456026 +0100
++++ b/src/gallium/drivers/grate/grate_compiler.h	2026-12-26 15:14:49.833807479 +0100
+@@ -151,7 +151,7 @@
+    uint8_t alpha_func, alpha_src, alpha_dst;
+    uint8_t colormask;
+    uint8_t dst_no_alpha;         /* render target without alpha: reads as 1.0 */
+-   uint8_t pad;
++   uint8_t dst_rgba;             /* render target is R,G,B,A in memory (else B,G,R,A) */
+    uint16_t tex_no_alpha;        /* samplers bound to formats without alpha */
+ };
+ 
+diff -ruN a/src/gallium/drivers/grate/grate_program.c b/src/gallium/drivers/grate/grate_program.c
+--- a/src/gallium/drivers/grate/grate_program.c	2026-12-23 11:57:29.462456026 +0100
++++ b/src/gallium/drivers/grate/grate_program.c	2026-12-26 15:14:49.833807479 +0100
+@@ -18,6 +18,7 @@
+ #include "grate_context.h"
+ #include "grate_screen.h"
+ #include "grate_program.h"
++#include "grate_resource.h"
+ #include "grate_compiler.h"
+ #include "fp/fpir.h"
+ #include "vp/vpir.h"
+@@ -548,6 +549,9 @@
+    if (fb->nr_cbufs && fb->cbufs[0] &&
+        !util_format_has_alpha(fb->cbufs[0]->format))
+       key->dst_no_alpha = 1;
++   if (fb->nr_cbufs && fb->cbufs[0] &&
++       grate_format_is_rgba_order(fb->cbufs[0]->format))
++      key->dst_rgba = 1;
+ 
+    if (blend) {
+       const struct pipe_rt_blend_state *rt = &blend->rt[0];
+diff -ruN a/src/gallium/drivers/grate/grate_resource.c b/src/gallium/drivers/grate/grate_resource.c
+--- a/src/gallium/drivers/grate/grate_resource.c	2026-12-23 23:35:33.688755362 +0100
++++ b/src/gallium/drivers/grate/grate_resource.c	2026-12-26 15:14:49.834807489 +0100
+@@ -201,6 +201,11 @@
+       return TGR3D_PIXEL_FORMAT_RGBA4444;
+    case PIPE_FORMAT_B8G8R8A8_UNORM:
+    case PIPE_FORMAT_B8G8R8X8_UNORM:
++   case PIPE_FORMAT_R8G8B8A8_UNORM:
++   case PIPE_FORMAT_R8G8B8X8_UNORM:
++      /* as a render target both orders are 0xd: the fragment program puts
++       * the components in memory order (key dst_rgba); as a texture see
++       * emit_textures */
+       return TGR3D_PIXEL_FORMAT_RGBA8888;
+    case PIPE_FORMAT_R32G32B32A32_FLOAT:
+       return TGR3D_PIXEL_FORMAT_RGBA_FP32;
+@@ -357,6 +362,71 @@
+    unimplemented();
+ }
+ 
++/* The 2D copy below moves bytes. Between R,G,B,A and B,G,R,A memory, or
++ * from a format without alpha into one with it, the pixels have to be
++ * converted: that is done by the CPU (glReadPixels into a staging texture,
++ * glCopyTexImage across orders - neither on a per-frame path). */
++static bool
++blit_needs_conversion(const struct pipe_blit_info *info)
++{
++   enum pipe_format sf = info->src.format, df = info->dst.format;
++
++   if (sf == df || !(info->mask & PIPE_MASK_RGBA) ||
++       util_format_is_depth_or_stencil(sf) || util_format_is_depth_or_stencil(df))
++      return false;
++   if (util_format_get_blocksize(sf) != 4 || util_format_get_blocksize(df) != 4)
++      return false;
++   if (grate_format_is_rgba_order(sf) != grate_format_is_rgba_order(df))
++      return true;
++   /* X -> A must read as 1; kept to the R,G,B order so that BGRX -> BGRA
++    * blits stay the plain 2D copy they always were */
++   return grate_format_is_rgba_order(df) &&
++          util_format_has_alpha(df) && !util_format_has_alpha(sf);
++}
++
++static bool
++grate_blit_cpu(struct pipe_context *pcontext, const struct pipe_blit_info *info)
++{
++   const struct pipe_box *sb = &info->src.box, *db = &info->dst.box;
++   struct pipe_transfer *st, *dt;
++   struct pipe_box sbox = *sb;
++   bool flip = sb->height < 0;
++   unsigned w = db->width, h = db->height;
++
++   /* same size only (a y-flip is allowed: glReadPixels from a window) */
++   if (sb->width != db->width || abs(sb->height) != db->height ||
++       db->width <= 0 || db->height <= 0 || sb->depth != 1 || db->depth != 1 ||
++       info->scissor_enable)
++      return false;
++
++   if (flip) {
++      sbox.y = sb->y + sb->height;
++      sbox.height = -sb->height;
++   }
++
++   const uint8_t *s = pipe_texture_map(pcontext, info->src.resource,
++                                       info->src.level, sbox.z, PIPE_MAP_READ,
++                                       sbox.x, sbox.y, w, h, &st);
++   if (!s)
++      return false;
++   uint8_t *d = pipe_texture_map(pcontext, info->dst.resource, info->dst.level,
++                                 db->z, PIPE_MAP_WRITE, db->x, db->y, w, h, &dt);
++   if (!d) {
++      pipe_texture_unmap(pcontext, st);
++      return false;
++   }
++
++   for (unsigned y = 0; y < h; y++) {
++      const uint8_t *row = s + (flip ? h - 1 - y : y) * st->stride;
++      util_format_translate(info->dst.format, d + y * dt->stride, dt->stride, 0, 0,
++                            info->src.format, row, st->stride, 0, 0, w, 1);
++   }
++
++   pipe_texture_unmap(pcontext, dt);
++   pipe_texture_unmap(pcontext, st);
++   return true;
++}
++
+ static void
+ grate_blit(struct pipe_context *pcontext, const struct pipe_blit_info *info)
+ {
+@@ -365,6 +435,16 @@
+    struct grate_channel *gr2d = context->gr2d;
+    struct grate_resource *dst, *src;
+ 
++   if (blit_needs_conversion(info)) {
++      if (grate_blit_cpu(pcontext, info))
++         return;
++      fprintf(stderr, "grate: blit %s -> %s %dx%d -> %dx%d not converted\n",
++              util_format_short_name(info->src.format),
++              util_format_short_name(info->dst.format),
++              info->src.box.width, info->src.box.height,
++              info->dst.box.width, info->dst.box.height);
++   }
++
+    dst = grate_resource(info->dst.resource);
+    src = grate_resource(info->src.resource);
+ 
+diff -ruN a/src/gallium/drivers/grate/grate_resource.h b/src/gallium/drivers/grate/grate_resource.h
+--- a/src/gallium/drivers/grate/grate_resource.h	2026-12-23 08:36:07.658987490 +0100
++++ b/src/gallium/drivers/grate/grate_resource.h	2026-12-26 15:14:49.834807489 +0100
+@@ -24,6 +24,15 @@
+ int
+ grate_pixel_format(enum pipe_format format);
+ 
++/* 32-bit colour stored R,G,B,A in memory (DRM ABGR8888/XBGR8888, Android
++ * RGBA_8888/RGBX_8888); the other 32-bit colour formats are B,G,R,A */
++static inline bool
++grate_format_is_rgba_order(enum pipe_format format)
++{
++   return format == PIPE_FORMAT_R8G8B8A8_UNORM ||
++          format == PIPE_FORMAT_R8G8B8X8_UNORM;
++}
++
+ void
+ grate_context_resource_init(struct pipe_context *pcontext);
+ 
+diff -ruN a/src/gallium/drivers/grate/grate_state.c b/src/gallium/drivers/grate/grate_state.c
+--- a/src/gallium/drivers/grate/grate_state.c	2026-12-23 11:21:41.760449273 +0100
++++ b/src/gallium/drivers/grate/grate_state.c	2026-12-26 15:14:49.834807489 +0100
+@@ -747,10 +747,12 @@
+       struct grate_resource *res = grate_resource(view->texture);
+       unsigned width = res->b.width0, height = res->b.height0;
+ 
+-      /* render targets are written with red and blue swapped by the
+-       * fragment program; as a texture the same memory is BGRA */
++      /* the texture unit returns true RGBA from B,G,R,A memory with format
++       * 0xe (BGRA8888) and from R,G,B,A memory with 0xd (RGBA8888); the
++       * render target format is 0xd for both (see grate_pixel_format) */
+       unsigned format = res->format;
+-      if (format == TGR3D_PIXEL_FORMAT_RGBA8888)
++      if (format == TGR3D_PIXEL_FORMAT_RGBA8888 &&
++          !grate_format_is_rgba_order(view->format))
+          format = TGR3D_PIXEL_FORMAT_BGRA8888;
+ 
+       desc1 = TGR3D_VAL(TEXTURE_DESC1, FORMAT, format);

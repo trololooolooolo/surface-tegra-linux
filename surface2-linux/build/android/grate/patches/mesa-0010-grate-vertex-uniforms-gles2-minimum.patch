@@ -1,0 +1,15 @@
+--- a/src/gallium/drivers/grate/grate_screen.c	2026-12-27 00:34:31.877865788 +0100
++++ b/src/gallium/drivers/grate/grate_screen.c	2026-12-27 00:34:31.903866110 +0100
+@@ -424,7 +424,11 @@
+          return 16;
+ 
+       case PIPE_SHADER_CAP_MAX_CONST_BUFFER0_SIZE:
+-         return 1024;
++         /* bytes: 128 vec4, the GLES2 minimum for vertex shaders (Chromium's
++          * WebView refuses a context with fewer). The hardware has 256 vec4
++          * slots shared with the program's own constants; the compiler reports
++          * a program that does not fit. */
++         return 2048;
+       case PIPE_SHADER_CAP_MAX_CONST_BUFFERS:
+          return 1;
+ 

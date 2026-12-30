@@ -1,0 +1,175 @@
+# Android path of the Surface 2 initramfs; sourced by /init (see there for H, A, X, log, fatal...).
+# boot id = incrementing counter; logs go to /android/logs/<id>/
+mkdir -p $H/android/logs || fatal "cannot create /android/logs"
+if [ "$DRY" = 1 ]; then BOOTID=dryrun; rm -rf $H/android/logs/dryrun; else
+	n=$(cat $H/android/logs/.bootid 2>/dev/null); case "$n" in ''|*[!0-9]*) n=0;; esac
+	n=$((n+1)); echo $n > $H/android/logs/.bootid
+	BOOTID=$(printf %04d $n)
+fi
+LOGD=$H/android/logs/$BOOTID
+mkdir -p $LOGD && cat $LOGF >> $LOGD/initramfs.log && LOGF=$LOGD/initramfs.log
+log "boot id $BOOTID"
+# Kernel log straight to disk, one synchronous write per record, so that an early death of Android's
+# init (kernel panic, no clean shutdown) still leaves its last messages. GNU dd from the Ubuntu root;
+# stdin is the initramfs' /dev/kmsg (Android's /dev has none until its first stage creates it).
+if [ "$DRY" != 1 ] && [ -x $H/usr/bin/dd ]; then
+	chroot $H /usr/bin/dd of=/android/logs/$BOOTID/kmsg.raw bs=8192 oflag=dsync,append conv=notrunc,noerror \
+		< /dev/kmsg > /dev/null 2>&1 &
+	log "kmsg logger started"
+fi
+KREL=$(uname -r)
+SYSIMG=$(cfg SYSTEM_IMG /android/system.img); VENIMG=$(cfg VENDOR_IMG /android/vendor.img)
+PROPS=$(cfg PROPS waydroid.prop)
+[ -f $H$SYSIMG ] || fatal "missing $SYSIMG"
+[ -f $H$VENIMG ] || fatal "missing $VENIMG"
+
+# 1. display: 2D/3D engines must never runtime-suspend (HEG domain does not come back)
+if [ "$DRY" = 1 ]; then log "dry run: skip power/control + module loading"; else
+	i=0; while [ ! -e $GR/54180000.gr3d/power/control ] && [ $i -lt 100 ]; do usleep 100000; i=$((i+1)); done
+	for d in 54140000.gr2d 54180000.gr3d; do
+		echo on > $GR/$d/power/control 2>/dev/null && log "$d power/control=on" || fatal "cannot pin $d power/control"
+	done
+	loadmod panel-samsung-ltl106hl02 || log "WARN: panel module not loaded"
+	# tegra-drm parameters must be given when the module is loaded: the panel does not come back after a
+	# second enable (2026-12-25: black panel after any mode change or screen off), and the first mode set
+	# happens inside the module's probe.
+	#  cached_mmap=1: CPU-only rendering reads app buffers through cached mappings
+	#    (kernel/patches/tegra_gem_cached_mmap_param.py); /android/no-cached-mmap turns it off.
+	#  logical_width/height: /android/config LOGICAL=1280x720 (kernel/patches/tegra_logical_mode.py);
+	#    LOGICAL=native or no line = panel resolution.
+	TA=""; [ -e "$H/android/no-cached-mmap" ] || TA="cached_mmap=1"
+	# GPU variant (PROPS=*.grate): the GPU and the CPU share buffers, cached mappings would hide data from the GPU
+	case "$PROPS" in *.grate) TA=""; [ -e "$H/android/cached-dumb" ] && TA="cached_dumb=1";; esac   # see kernel/patches/tegra_gem_cached_dumb.py
+	LG=$(sed -n 's/^LOGICAL=//p' "$H/android/config" 2>/dev/null | tail -n 1); LG=${LG:-native}
+	case "$LG" in *x*) TA="$TA logical_width=${LG%x*} logical_height=${LG#*x}";; esac
+	TD=$H/android/modules/$KREL
+	if ! grep -q "^tegra_drm " /proc/modules && TF=$(modfile "$TD" tegra-drm); then
+		deps=$(sed -n "s#^[^:]*/tegra-drm\.ko:##p" "$TD/modules.dep" 2>/dev/null | head -n 1)
+		rev=""; for x in $deps; do rev="$x $rev"; done
+		for x in $rev; do xn=$(basename "$x" .ko | tr - _); grep -q "^$xn " /proc/modules || run insmod "$TD/$x"; done
+		run insmod "$TF" $TA && log "tegra-drm loaded with: $TA"
+	fi
+	loadmod tegra-drm || log "WARN: tegra-drm not loaded"
+	i=0; while ! ls /sys/class/drm 2>/dev/null | grep -q -- '-DSI-' && [ $i -lt 50 ]; do usleep 100000; i=$((i+1)); done
+	ls /sys/class/drm | grep -q -- '-DSI-' && log "DSI connector up: $(ls /sys/class/drm | tr '\n' ' ')" \
+		|| log "WARN: no DSI connector after 5 s: $(ls /sys/class/drm | tr '\n' ' ')"
+fi
+CARD=""
+for c in /sys/class/drm/card[0-9]*; do
+	case "$c" in *-*) continue;; esac
+	case "$(readlink -f $c/device/driver)" in *host1x*) CARD=/dev/dri/${c##*/}; break;; esac
+done
+log "tegra-drm primary node: ${CARD:-none}"
+
+# 2. system (root) + vendor overlay + data
+mount -t ext4 -o ro,noatime $H$SYSIMG $A || fatal "mount $SYSIMG"
+[ -e $A/system/bin/init ] || fatal "$SYSIMG has no /system/bin/init"
+for d in mnt_extra vendor data dev proc sys tmp var run; do [ -d $A/$d ] || fatal "system.img lacks /$d"; done
+mount -t tmpfs -o mode=0700,nosuid,nodev tmpfs $X || fatal "tmpfs $X"
+mkdir -p $X/vendor-ro $X/props
+mount -t ext4 -o ro,noatime $H$VENIMG $X/vendor-ro || fatal "mount $VENIMG"
+OV=$H/android/overlay/vendor
+mkdir -p $OV/upper $OV/work
+if grep -qw overlay /proc/filesystems; then
+	mount -t overlay -o ro,lowerdir=$X/vendor-ro,upperdir=$OV/upper,workdir=$OV/work overlay $A/vendor \
+		|| fatal "overlay on /vendor"
+elif [ "$DRY" = 1 ]; then
+	log "dry run: kernel has no overlayfs, binding plain vendor.img instead"; mount --bind $X/vendor-ro $A/vendor
+else fatal "kernel has no overlayfs"; fi
+# Bluetooth app: Waydroid's flattened btservices APEX has the JNI and the jars but no Bluetooth.apk; add it
+# from /android/overlay/btservices (read-only overlay, two lower layers, no upper; apexd bind-mounts this dir
+# to /apex/com.android.btservices). Not fatal. /android/no-bt skips it (see ../sidecar/run.sh android_bt).
+BTO=$H/android/overlay/btservices; BTA=$A/system/apex/com.android.btservices
+if [ -e $H/android/no-bt ]; then log "bt: /android/no-bt present, no Bluetooth app"
+elif [ -d $BTO/app ] && [ -d $BTA ]; then
+	mount -t overlay -o ro,lowerdir=$BTO:$BTA overlay $BTA && log "bt: btservices overlay ($(ls $BTO/app))" \
+		|| log "WARN: btservices overlay failed"
+fi
+[ -d $H/android/data ] || { mkdir -p $H/android/data && chown 1000:1000 $H/android/data && chmod 0771 $H/android/data; }
+mount --bind $H/android/data $A/data || fatal "bind /data"
+log "losetup: $(losetup -a | tr '\n' ' ')"
+
+# 3. /dev: tmpfs populated from devtmpfs. Android's first stage mknods kmsg, kmsg_debug, random,
+#    urandom and mkdirs /dev/socket and dies on EEXIST, so those must not exist.
+mount -t tmpfs -o mode=0755,nosuid tmpfs $A/dev || fatal "tmpfs /dev"
+cp -a /dev/. $A/dev/ || log "WARN: cp -a /dev reported errors"
+rm -rf $A/dev/kmsg $A/dev/kmsg_debug $A/dev/random $A/dev/urandom $A/dev/socket $A/dev/pts
+[ -c /dev/net/tun ] && cp -a /dev/net/tun $A/dev/tun     # Android opens /dev/tun (as Waydroid binds it)
+# permissions as /system/etc/ueventd.rc would set them (ueventd's coldboot redoes this)
+pm() { m=$1; o=$2; shift 2; for f in "$@"; do [ -e "$f" ] && [ ! -d "$f" ] && chmod $m "$f" && chown $o "$f"; done; }
+pm 0666 0:0 $A/dev/null $A/dev/zero $A/dev/full $A/dev/ptmx $A/dev/tty $A/dev/fuse
+pm 0666 0:1003 $A/dev/dri/*                  # root:graphics
+pm 0660 0:1004 $A/dev/input/*                # root:input
+pm 0660 1000:1005 $A/dev/snd/*               # system:audio
+pm 0660 3011:3011 $A/dev/uhid $A/dev/uinput  # uhid:uhid
+pm 0660 1000:1016 $A/dev/tun                 # system:vpn
+pm 0444 1000:1000 $A/dev/dma_heap/system
+for f in $A/dev/dma_heap/*; do [ "${f##*/}" = system ] || pm 0666 1000:1003 "$f"; done
+mkdir -p $A/dev/pts
+mount -t devpts -o mode=0620,ptmxmode=0666 devpts $A/dev/pts || fatal "devpts"
+mkdir -p $A/dev/binderfs
+if grep -qw binder /proc/filesystems; then
+	mount -t binder -o stats=global binder $A/dev/binderfs 2>/dev/null \
+		|| mount -t binder binder $A/dev/binderfs || fatal "binderfs"
+	chmod 0755 $A/dev/binderfs
+	for b in binder hwbinder vndbinder; do
+		[ -c $A/dev/binderfs/$b ] || fatal "binderfs has no $b (CONFIG_ANDROID_BINDER_DEVICES?)"
+		chmod 0666 $A/dev/binderfs/$b; ln -sf /dev/binderfs/$b $A/dev/$b
+	done
+elif [ "$DRY" = 1 ]; then log "dry run: kernel has no binderfs, skipped"
+else fatal "kernel has no binderfs"; fi
+log "/dev: $(ls $A/dev | tr '\n' ' ')"
+
+# 4. proc, sys, tmpfs mount points (as Waydroid's LXC config_nodes)
+mount -t proc -o nosuid,nodev,noexec,hidepid=2,gid=3009 proc $A/proc || fatal "proc"
+mount -t sysfs -o nosuid,nodev,noexec sysfs $A/sys || fatal "sysfs"
+for d in tmp var run; do mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs $A/$d || fatal "tmpfs /$d"; done
+
+# 5. properties: /vendor/waydroid.prop is loaded last by Waydroid's init. Bind a generated copy
+#    over it when the DRM node is not card1 or another prop file was chosen in /android/config.
+SRC=$A/vendor/$PROPS
+[ -f "$SRC" ] || { log "WARN: /vendor/$PROPS missing, using /vendor/waydroid.prop"; SRC=$A/vendor/waydroid.prop; }
+#    /android/no-audio: the sidecar starts no sound server, so the null audio HAL is selected (the
+#    PulseAudio HAL would block AudioFlinger's mixer thread ~2.3 s per write retrying the socket).
+NOAUD=""; AHAL='s#^ro.hardware.audio.primary=#&#'   # identity unless no-audio
+[ -e $H/android/no-audio ] && NOAUD=1 && AHAL='s#^ro.hardware.audio.primary=.*#ro.hardware.audio.primary=default#' \
+	&& log "/android/no-audio: ro.hardware.audio.primary=default"
+if [ -n "$CARD" ] && [ "$CARD" != /dev/dri/card1 ] || [ "$SRC" != $A/vendor/waydroid.prop ] || [ -n "$NOAUD" ]; then
+	sed -e "s#/dev/dri/card1#${CARD:-/dev/dri/card1}#g" -e "$AHAL" "$SRC" > $X/props/waydroid.prop
+	mount --bind $X/props/waydroid.prop $A/vendor/waydroid.prop || fatal "bind waydroid.prop"
+	log "generated waydroid.prop from ${SRC#$A} (card ${CARD:-card1})"
+fi
+cp $A/vendor/waydroid.prop $LOGD/waydroid.prop.used
+grep -q '^sys.use_memfd=true' $A/vendor/waydroid.prop || log "WARN: waydroid.prop lacks sys.use_memfd=true"
+
+# 6. firmware: the kernel resolves this path from PID 1's root (CLONE_FS-shared with init_task)
+#    once switch_root has run, i.e. /mnt_extra/host/... ; the sidecar loads mwifiex afterwards.
+if [ "$DRY" = 1 ]; then log "dry run: skip firmware_class.path"; else
+	echo -n $FWPATH > /sys/module/firmware_class/parameters/path && log "firmware path $FWPATH"
+fi
+
+# 7. Ubuntu root -> /mnt_extra/host (root-only, in RAM); binds so glibc programs work there.
+#    Only mounts on top of existing Ubuntu dirs, nothing is created or written in /etc /dev /run.
+mkdir -p $HX
+mount --move $H $HX || fatal "move Ubuntu root"
+H=$HX; LOGD=$H/android/logs/$BOOTID; LOGF=$LOGD/initramfs.log
+mount --rbind $A/dev $H/dev || fatal "bind dev"
+mount --bind $A/proc $H/proc || fatal "bind proc"
+mount --rbind $A/sys $H/sys || fatal "bind sys"
+for d in run tmp var/log; do mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs $H/$d || fatal "tmpfs $d"; done
+chmod 1777 $H/tmp
+SC=/android/sidecar/run.sh
+if [ -x $H$SC ]; then
+	env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 \
+		S2_DRYRUN=$DRY chroot $H /usr/bin/setsid -f /bin/bash $SC $BOOTID \
+		< /dev/null >> $LOGD/sidecar.out 2>&1 && log "sidecar started" || log "WARN: sidecar start failed"
+else log "WARN: $SC missing, no sidecar"; fi
+
+log "mountinfo before switch_root:"; cat /proc/self/mountinfo >> $LOGF
+sync
+if [ "$NSEXEC" = 1 ]; then log "namespace test: exec chroot $A /init"; exec chroot $A /init; fi
+if [ "$DRY" = 1 ]; then log "dry run: would exec switch_root $A /init"; exit 0; fi
+umount /sys 2>/dev/null; umount -l /dev 2>/dev/null
+log "exec switch_root $A /init"
+umount /proc 2>/dev/null
+exec switch_root $A /init

@@ -1,0 +1,50 @@
+diff -ruN a/src/egl/drivers/dri2/platform_android.c b/src/egl/drivers/dri2/platform_android.c
+--- a/src/egl/drivers/dri2/platform_android.c	2026-12-26 14:51:17.030627953 +0100
++++ b/src/egl/drivers/dri2/platform_android.c	2026-12-26 14:51:17.031627966 +0100
+@@ -204,7 +204,7 @@
+    if (num_fds == 0)
+       return -EINVAL;
+ 
+-   if (!dri2_dpy->gralloc->lock_ycbcr) {
++   if (!dri2_dpy->gralloc || !dri2_dpy->gralloc->lock_ycbcr) {
+       _eglLog(_EGL_WARNING, "Gralloc does not support lock_ycbcr");
+       return -EINVAL;
+    }
+@@ -380,7 +380,8 @@
+ {
+    struct cros_gralloc0_buffer_info info;
+ 
+-   if (strcmp(dri2_dpy->gralloc->common.name, cros_gralloc_module_name) == 0 &&
++   if (dri2_dpy->gralloc &&
++       strcmp(dri2_dpy->gralloc->common.name, cros_gralloc_module_name) == 0 &&
+        dri2_dpy->gralloc->perform &&
+        dri2_dpy->gralloc->perform(dri2_dpy->gralloc,
+                                   CROS_GRALLOC_DRM_GET_BUFFER_INFO,
+@@ -1687,8 +1688,17 @@
+    ret = hw_get_module(GRALLOC_HARDWARE_MODULE_ID,
+                        (const hw_module_t **)&dri2_dpy->gralloc);
+    if (ret) {
++      /* gralloc0 is only used for lock_ycbcr (YUV import) and the CrOS
++       * perform() queries. A gralloc4-only system (minigbm mapper) has no
++       * gralloc0 module: RGB buffers are imported from the first fd of the
++       * native_handle, which needs no module at all. */
++#ifdef HAVE_DRM_GRALLOC
+       err = "DRI2: failed to get gralloc module";
+       goto cleanup;
++#else
++      _eglLog(_EGL_WARNING, "DRI2: no gralloc0 module (%d), RGB buffers via native_handle fd only", ret);
++      dri2_dpy->gralloc = NULL;
++#endif
+    }
+ 
+    disp->DriverData = (void *) dri2_dpy;
+@@ -1770,7 +1780,8 @@
+        * So at least we can force BO_USE_LINEAR as the fallback.
+        */
+       uint32_t front_rendering_usage = 0;
+-      if (!strcmp(dri2_dpy->gralloc->common.name, cros_gralloc_module_name) &&
++      if (dri2_dpy->gralloc &&
++          !strcmp(dri2_dpy->gralloc->common.name, cros_gralloc_module_name) &&
+           dri2_dpy->gralloc->perform &&
+           dri2_dpy->gralloc->perform(
+                 dri2_dpy->gralloc, CROS_GRALLOC_DRM_GET_USAGE,

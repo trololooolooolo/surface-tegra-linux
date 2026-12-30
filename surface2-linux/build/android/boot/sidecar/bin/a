@@ -1,0 +1,12 @@
+#!/bin/bash
+# a [cmd...]: run a command (or an interactive shell) as root inside Android's root, with the
+# environment of Android's zygote (BOOTCLASSPATH etc.) and a normal Android PATH.
+#   a getprop sys.boot_completed      a 'logcat -d | tail -n 50'      ssh -t ... a
+[ "$(id -u)" = 0 ] || exec sudo -n "$0" "$@"
+A=/android; SB=$A/sidecar; R=/proc/1/root
+. $SB/lib.sh
+[ -x $R/system/bin/sh ] || { echo "a: Android root not reachable ($R/system/bin/sh)" >&2; exit 1; }
+mapfile -d '' E < <(android_env)
+CH=$(command -v chroot)
+if [ $# -eq 0 ]; then exec env -i "${E[@]}" "$CH" $R /system/bin/sh -l; fi
+exec env -i "${E[@]}" "$CH" $R /system/bin/sh -c "$*"

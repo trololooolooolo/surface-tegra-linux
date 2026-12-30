@@ -1,0 +1,10 @@
+#!/bin/bash
+# a-bench-drawer: open and close the launcher's app drawer 4 times with injected swipes; print the
+# launcher's frame count and SurfaceFlinger's composition time. Run in the sidecar as root.
+A=/android/sidecar/bin/a
+set -- $($A "wm size" | tail -1 | sed 's/.*: //; s/x/ /'); W=$1; H=$2; X=$((W/2)); Y1=$((H*900/1080)); Y2=$((H*250/1080))
+$A "input keyevent HOME"; sleep 3
+$A "dumpsys gfxinfo com.android.launcher3 reset >/dev/null; dumpsys SurfaceFlinger --timestats -disable -clear -enable >/dev/null"
+$A "for i in 1 2 3 4; do input swipe $X $Y1 $X $Y2 500; sleep 1; input swipe $X $Y2 $X $Y1 500; sleep 1; done"
+$A "dumpsys gfxinfo com.android.launcher3" | grep -E "Total frames|50th percentile|90th percentile" | sed 's/.*: //' | tr '\n' ' ' | awk '{print "launcher frames " $1 ", frame time p50 " $2 " p90 " $3}'
+$A "dumpsys SurfaceFlinger --timestats -dump -maxlayers 0" | grep -E "^(totalFrames|clientCompositionFrames|clientCompositionReusedFrames|averageRenderEngineTiming)" | tr '\n' ' '; echo

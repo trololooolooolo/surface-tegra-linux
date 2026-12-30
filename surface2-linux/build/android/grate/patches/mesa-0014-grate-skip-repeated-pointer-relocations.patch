@@ -1,0 +1,139 @@
+--- a/src/gallium/drivers/grate/grate_state.c	2026-12-27 14:37:06.002627305 +0100
++++ b/src/gallium/drivers/grate/grate_state.c	2026-12-27 14:37:06.007627364 +0100
+@@ -674,6 +674,12 @@
+       assert(vb->stride < 1 << 24);
+       attrib |= TGR3D_VAL(ATTRIB_MODE, STRIDE, vb->stride);
+ 
++      /* the same buffer, offset and mode as the previous draw of the job:
++       * no new relocation (grate_stream_ptr_set) */
++      if (grate_stream_ptr_set(stream, GRATE_STREAM_PTR_ATTRIB + i, r->bo,
++                               vb->buffer_offset + e->offset, attrib))
++         continue;
++
+       grate_stream_push(stream, host1x_opcode_incr(TGR3D_ATTRIB_PTR(i), 2));
+       grate_stream_push_reloc(stream, r->bo, vb->buffer_offset + e->offset);
+       grate_stream_push(stream, attrib);
+@@ -695,12 +701,19 @@
+       grate_stream_push(stream, rt_params);
+    }
+ 
+-   grate_stream_push(stream, host1x_opcode_incr(TGR3D_RT_PTR(0), fb->num_rts));
+-   for (i = 0; i < fb->num_rts; ++i) {
+-      if (fb->bos[i])
+-         grate_stream_push_reloc(stream, fb->bos[i], 0);
+-      else
+-         grate_stream_push(stream, 0);
++   /* render targets the job already points at need no new relocations */
++   bool same = true;
++   for (i = 0; i < fb->num_rts; ++i)
++      same &= grate_stream_ptr_set(stream, GRATE_STREAM_PTR_RT + i, fb->bos[i], 0, 0);
++
++   if (!same) {
++      grate_stream_push(stream, host1x_opcode_incr(TGR3D_RT_PTR(0), fb->num_rts));
++      for (i = 0; i < fb->num_rts; ++i) {
++         if (fb->bos[i])
++            grate_stream_push_reloc(stream, fb->bos[i], 0);
++         else
++            grate_stream_push(stream, 0);
++      }
+    }
+ 
+    grate_stream_push(stream, host1x_opcode_incr(TGR3D_RT_ENABLE, 1));
+--- a/src/gallium/drivers/grate/grate_stream.c	2026-12-27 14:37:06.002627305 +0100
++++ b/src/gallium/drivers/grate/grate_stream.c	2026-12-27 14:37:06.007627364 +0100
+@@ -329,6 +329,40 @@
+    return false;
+ }
+ 
++static bool
++grate_reloc_cache(void)
++{
++   static int enabled = -1;
++
++   if (enabled < 0) {
++      const char *v = os_get_option("GRATE_RELOC_CACHE");
++
++      enabled = !(v && (!strcmp(v, "off") || !strcmp(v, "0")));
++   }
++   return enabled;
++}
++
++bool
++grate_stream_ptr_set(struct grate_stream *stream, unsigned slot,
++                     const struct drm_tegra_bo *bo, uint32_t offset,
++                     uint32_t extra)
++{
++   /* The job holds a reference to every buffer it points at, so a buffer
++    * seen earlier in the job cannot have been freed and its address reused
++    * by another one. Draws in one job run one after the other and nothing
++    * else programs the unit in between, so the registers keep their values. */
++   if (grate_reloc_cache() && (stream->ptr_valid & (1u << slot)) &&
++       stream->ptr[slot].bo == bo && stream->ptr[slot].offset == offset &&
++       stream->ptr[slot].extra == extra)
++      return true;
++
++   stream->ptr[slot].bo = bo;
++   stream->ptr[slot].offset = offset;
++   stream->ptr[slot].extra = extra;
++   stream->ptr_valid |= 1u << slot;
++   return false;
++}
++
+ int
+ grate_stream_mark(struct grate_stream *stream)
+ {
+@@ -426,6 +460,7 @@
+ 
+    stream->class_id = 0;
+    stream->incrs = 0;
++   stream->ptr_valid = 0;
+    stream->start = stream->buffer.pushbuf->ptr;
+    stream->status = GRATE_STREAM_CONSTRUCT;
+ 
+--- a/src/gallium/drivers/grate/grate_stream.h	2026-12-27 14:37:06.002627305 +0100
++++ b/src/gallium/drivers/grate/grate_stream.h	2026-12-27 14:37:06.007627364 +0100
+@@ -41,6 +41,10 @@
+    GRATE_STREAM_READY,
+ };
+ 
++#define GRATE_STREAM_PTR_ATTRIB 0    /* 16 slots: TGR3D_ATTRIB_PTR(i) */
++#define GRATE_STREAM_PTR_RT     16   /* 16 slots: TGR3D_RT_PTR(i) */
++#define GRATE_STREAM_PTR_SLOTS  32
++
+ struct grate_command_buffer {
+    struct drm_tegra_pushbuf *pushbuf;
+ };
+@@ -73,6 +77,15 @@
+     * for that stream's busy job before it starts */
+    struct grate_stream *other;
+    uint32_t *wait_slot;   /* two words at the start of the job for that wait */
++
++   /* pointer registers (vertex attributes, render targets) already written
++    * in the open job: the kernel pins a buffer for every relocation, so the
++    * same pointer is not sent again (grate_stream_ptr_set) */
++   struct {
++      const struct drm_tegra_bo *bo;
++      uint32_t offset, extra;
++   } ptr[GRATE_STREAM_PTR_SLOTS];
++   uint32_t ptr_valid;
+ };
+ 
+ /*
+@@ -136,6 +149,17 @@
+ bool
+ grate_stream_is_idle(struct grate_stream *stream);
+ 
++/*
++ * Has the open job already set pointer register `slot` to bo + offset (and
++ * the companion value `extra`, e.g. the attribute mode)? If not, remember
++ * that it does now; the caller then writes it. GRATE_RELOC_CACHE=off sends
++ * every pointer again.
++ */
++bool
++grate_stream_ptr_set(struct grate_stream *stream, unsigned slot,
++                     const struct drm_tegra_bo *bo, uint32_t offset,
++                     uint32_t extra);
++
+ /* the busy job uses the buffer */
+ bool
+ grate_stream_busy_uses_bo(const struct grate_stream *stream,

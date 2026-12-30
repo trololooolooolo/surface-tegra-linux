@@ -1,0 +1,17 @@
+#!/bin/bash
+# a-bench [label]: scroll Settings for ~10 s with injected swipes, print frames drawn, frame-time
+# percentiles (dumpsys gfxinfo) and the CPU share of the busiest processes. Run in the sidecar as root.
+A=/android/sidecar/bin/a
+$A "am start -W -a android.settings.SETTINGS >/dev/null 2>&1; sleep 4; dumpsys gfxinfo com.android.settings reset >/dev/null; dumpsys SurfaceFlinger --timestats -disable -clear -enable >/dev/null"
+( top -b -n 2 -d 9 -w 120 -c | awk '/^top/{n++} n==2' | sed -n 8,13p | awk '{printf "    %5s%% %s %s\n",$9,$12,$13}' > /tmp/bench.top ) &
+# swipe coordinates follow the logical display size (wm size override)
+set -- $($A "wm size" | tail -1 | sed 's/.*: //; s/x/ /'); W=$1; H=$2
+X=$((W*300/1920)); Y1=$((H*850/1080)); Y2=$((H*250/1080))
+T0=$(date +%s.%N)
+$A "for i in 1 2 3 4 5; do input swipe $X $Y1 $X $Y2 1000; input swipe $X $Y2 $X $Y1 1000; done"
+T1=$(date +%s.%N)
+R=$($A "dumpsys gfxinfo com.android.settings" | grep -E "Total frames|50th percentile|90th percentile|99th percentile" | sed 's/.*: //' | tr '\n' ' ')
+set -- $R
+awk -v f="$1" -v a="$T0" -v b="$T1" -v p50="$2" -v p90="$3" -v p99="$4" -v l="${1:+}" 'BEGIN{printf "%d frames in %.1f s = %.1f fps; frame time p50 %s p90 %s p99 %s\n", f, b-a, f/(b-a), p50, p90, p99}'
+$A "dumpsys SurfaceFlinger --timestats -dump -maxlayers 0" | grep -E "^(totalFrames|missedFrames|clientCompositionFrames|clientCompositionReusedFrames|averageRenderEngineTiming|averageFrameDuration)" | tr "\n" " "; echo
+wait; cat /tmp/bench.top

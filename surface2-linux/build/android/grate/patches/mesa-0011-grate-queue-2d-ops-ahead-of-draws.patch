@@ -1,0 +1,210 @@
+--- a/src/gallium/drivers/grate/grate_context.c	2026-12-26 15:54:46.619293926 +0100
++++ b/src/gallium/drivers/grate/grate_context.c	2026-12-27 02:00:54.563394699 +0100
+@@ -60,15 +60,37 @@
+ 
+ /*
+  * Draws are collected in one job and sent when the result is needed: at a
+- * flush, before a 2D operation, when the CPU maps a buffer the job uses, or
+- * when the job has grown long. Sending waits for the job to finish, so the
++ * flush, before a 2D operation on a buffer the job uses, when the CPU maps a
++ * buffer the job uses, or when the job has grown long. 2D operations (clears,
++ * copies for textures with a foreign pitch) on buffers the pending draws do
++ * not touch are collected in a 2D job of their own, which is sent right
++ * before the draws: they cannot depend on those draws and the draws come
++ * after them in program order. Sending waits for the job to finish, so the
+  * rest of the driver never sees work in flight.
+  */
++/* send the 2D operations queued ahead of the draws (grate_gr2d_begin) */
++void
++grate_flush_2d(struct grate_context *context)
++{
++   struct grate_stream *stream = &context->gr2d->stream;
++
++   if (stream->status == GRATE_STREAM_FREE)
++      return;
++
++   if (stream->status == GRATE_STREAM_CONSTRUCT && stream->draws)
++      stream->status = GRATE_STREAM_READY;
++
++   grate_stream_flush(stream);
++}
++
+ void
+ grate_flush_batch(struct grate_context *context)
+ {
+    struct grate_stream *stream = &context->gr3d->stream;
+ 
++   /* queued 2D operations come before every draw of the batch */
++   grate_flush_2d(context);
++
+    if (stream->status == GRATE_STREAM_FREE)
+       return;
+ 
+--- a/src/gallium/drivers/grate/grate_context.h	2026-12-23 11:07:25.344202071 +0100
++++ b/src/gallium/drivers/grate/grate_context.h	2026-12-27 02:00:54.564394711 +0100
+@@ -23,6 +23,7 @@
+ struct grate_context;
+ bool grate_stencil_enabled(const struct grate_context *context);
+ void grate_flush_batch(struct grate_context *context);
++void grate_flush_2d(struct grate_context *context);
+ struct pipe_fence_handle *grate_fence_create(void);
+ 
+ struct grate_channel {
+--- a/src/gallium/drivers/grate/grate_resource.c	2026-12-26 15:54:46.625294000 +0100
++++ b/src/gallium/drivers/grate/grate_resource.c	2026-12-27 02:08:35.443818016 +0100
+@@ -1,4 +1,6 @@
+ #include <stdlib.h>
++#include <string.h>
++#include "util/os_misc.h"
+ #include <unistd.h>
+ #include <errno.h>
+ #include <stdio.h>
+@@ -117,7 +119,8 @@
+ 
+    /* the draws that read or write this buffer have to run first */
+    if (!(usage & PIPE_MAP_UNSYNCHRONIZED) &&
+-       grate_stream_uses_bo(&context->gr3d->stream, resource->bo))
++       (grate_stream_uses_bo(&context->gr3d->stream, resource->bo) ||
++        grate_stream_uses_bo(&context->gr2d->stream, resource->bo)))
+       grate_flush_batch(context);
+ 
+    ptrans = slab_alloc(&context->transfer_pool);
+@@ -622,6 +625,75 @@
+    return true;
+ }
+ 
++/* 2D operations per 2D job; GRATE_2D_QUEUE=0 (on Android also the property
++ * mesa.grate.2d.queue=off) sends each on its own after the pending draws, as
++ * before */
++#define GR2D_OP_MAX_WORDS 64
++
++static int
++gr2d_queue_max(void)
++{
++   static int max = -1;
++
++   if (max < 0) {
++      const char *env = os_get_option("GRATE_2D_QUEUE");
++      max = env ? (strcmp(env, "off") ? atoi(env) : 0) : 64;
++      if (max < 0)
++         max = 0;
++   }
++   return max;
++}
++
++/*
++ * Start a 2D operation that reads and/or writes the buffers a and b. The
++ * 2D unit is another channel and the queued 2D job runs before the pending
++ * draws (grate_flush_batch): when those draws use a or b (the operation
++ * depends on them or would change what they read), they go first.
++ */
++static int
++gr2d_begin(struct grate_context *context,
++           struct drm_tegra_bo *a, struct drm_tegra_bo *b)
++{
++   struct grate_stream *s3 = &context->gr3d->stream;
++   struct grate_stream *s2 = &context->gr2d->stream;
++   int err;
++
++   if (!gr2d_queue_max() ||
++       grate_stream_uses_bo(s3, a) || (b && grate_stream_uses_bo(s3, b)))
++      grate_flush_batch(context);
++
++   if (s2->status != GRATE_STREAM_FREE &&
++       (s2->status != GRATE_STREAM_CONSTRUCT ||
++        grate_stream_room(s2) < GR2D_OP_MAX_WORDS))
++      grate_flush_2d(context);
++
++   if (s2->status == GRATE_STREAM_FREE) {
++      err = grate_stream_begin(s2);
++      if (err < 0) {
++         fprintf(stderr, "grate_stream_begin() failed: %d\n", err);
++         return err;
++      }
++   }
++
++   /* after a wait (grate_stream_mark) the stream is in the host1x class */
++   grate_stream_push_setclass(s2, HOST1X_CLASS_GR2D);
++   return 0;
++}
++
++static void
++gr2d_end(struct grate_context *context)
++{
++   struct grate_stream *s2 = &context->gr2d->stream;
++
++   /* the next operation is programmed only when this one is done, as
++    * between draws (grate_stream_mark) */
++   bool alone = grate_stream_mark(s2) != 0;
++
++   if (alone || s2->draws >= gr2d_queue_max() ||
++       s2->status != GRATE_STREAM_CONSTRUCT)
++      grate_flush_2d(context);
++}
++
+ /* plain copy of a w x h rectangle by the 2D unit (bytes, no conversion) */
+ static void
+ gr2d_copy(struct grate_context *context,
+@@ -630,18 +702,10 @@
+           unsigned w, unsigned h)
+ {
+    struct grate_channel *gr2d = context->gr2d;
+-   int err, value;
+-
+-   /* the 2D unit is another channel: what was drawn so far goes first */
+-   grate_flush_batch(context);
++   int value;
+ 
+-   err = grate_stream_begin(&gr2d->stream);
+-   if (err < 0) {
+-      fprintf(stderr, "grate_stream_begin() failed: %d\n", err);
++   if (gr2d_begin(context, dst->bo, src->bo) < 0)
+       return;
+-   }
+-
+-   grate_stream_push_setclass(&gr2d->stream, HOST1X_CLASS_GR2D);
+ 
+    grate_stream_push(&gr2d->stream, host1x_opcode_mask(0x009, 0x9));
+    grate_stream_push(&gr2d->stream, 0x0000003a);            /* 0x009 - trigger */
+@@ -699,9 +763,7 @@
+    value = dy << 16 | dx;
+    grate_stream_push(&gr2d->stream, value);                 /* 0x03a - dstps */
+ 
+-   grate_stream_end(&gr2d->stream);
+-
+-   grate_stream_flush(&gr2d->stream);
++   gr2d_end(context);
+ }
+ 
+ static void
+@@ -801,18 +863,9 @@
+            unsigned width, unsigned height)
+ {
+    uint32_t value;
+-   int err;
+ 
+-   /* the 2D unit is another channel: what was drawn so far goes first */
+-   grate_flush_batch(gr2d->context);
+-
+-   err = grate_stream_begin(&gr2d->stream);
+-   if (err < 0) {
+-      fprintf(stderr, "grate_stream_begin() failed: %d\n", err);
++   if (gr2d_begin(gr2d->context, bo, NULL) < 0)
+       return -1;
+-   }
+-
+-   grate_stream_push_setclass(&gr2d->stream, HOST1X_CLASS_GR2D);
+ 
+    grate_stream_push(&gr2d->stream, host1x_opcode_mask(0x09, 0x09));
+    grate_stream_push(&gr2d->stream, 0x0000003a);           /* 0x009 - trigger */
+@@ -854,9 +907,8 @@
+    grate_stream_push(&gr2d->stream, host1x_opcode_mask(0x38, 0x05));
+    grate_stream_push(&gr2d->stream, height << 16 | width); /* 0x038 - dstsize */
+    grate_stream_push(&gr2d->stream, dsty << 16 | dstx);    /* 0x03a - dstps */
+-   grate_stream_end(&gr2d->stream);
+ 
+-   grate_stream_flush(&gr2d->stream);
++   gr2d_end(gr2d->context);
+ 
+    return 0;
+ }

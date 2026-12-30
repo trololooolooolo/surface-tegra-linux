@@ -2,6 +2,13 @@
 
 A package for bringing up Linux on the **Microsoft Surface 2** (NVIDIA **Tegra 4 / T114** SoC, ARMv7 32-bit). The operating system is being developed in this directory (`/home/user/surface2-linux`). This is clean development of new boot code/configuration — nothing is overwritten on the device without an explicit decision (the default path loads U-Boot into RAM, leaving the internal system untouched).
 
+> **Current state (2026-12-30) — read this before the rest of this file, which describes the original U-Boot plan:**
+> the tablet runs **Ubuntu 26.04 + XFCE on a self-built mainline kernel 7.4-rc5** (GPU via tegra-drm, grate Mesa,
+> patched opentegra) and, as an experiment, **native Android 13 (LineageOS 20 / Waydroid images) next to Ubuntu**
+> with GPU rendering, sound, Bluetooth, cameras and Widevine L3 (`build/android/`). How to reproduce it and what is
+> missing: **[INSTALL.md](INSTALL.md)**. What is and is not in this export: [PUBLISHING.md](PUBLISHING.md).
+> Day-by-day log: [STATUS.md](STATUS.md); map of everything: [CLAUDE.md](CLAUDE.md).
+
 ## ⚠️ This is NOT the Surface RT
 
 The Surface 2 and the Surface RT are **different silicon** and the boot chains do NOT carry over 1:1:

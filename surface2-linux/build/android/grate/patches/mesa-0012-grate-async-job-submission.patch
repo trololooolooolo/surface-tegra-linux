@@ -1,0 +1,388 @@
+--- a/src/gallium/drivers/grate/drm/opentegra_lib.h	2026-12-23 22:51:25.817672564 +0100
++++ b/src/gallium/drivers/grate/drm/opentegra_lib.h	2026-12-27 02:01:19.540688974 +0100
+@@ -150,6 +150,9 @@
+ int drm_tegra_fence_wait_timeout(struct drm_tegra_fence *fence,
+ 				 unsigned long timeout);
+ void drm_tegra_fence_free(struct drm_tegra_fence *fence);
++void drm_tegra_fence_get(const struct drm_tegra_fence *fence,
++			 uint32_t *syncpt, uint32_t *value);
++int drm_tegra_fence_is_signaled(struct drm_tegra_fence *fence);
+ 
+ static inline int drm_tegra_fence_wait(struct drm_tegra_fence *fence)
+ {
+--- a/src/gallium/drivers/grate/drm/uapi_v1/fence.c	2026-12-23 00:41:12.020106608 +0100
++++ b/src/gallium/drivers/grate/drm/uapi_v1/fence.c	2026-12-27 02:01:19.540688974 +0100
+@@ -46,6 +46,35 @@
+ 				   &args, sizeof(args));
+ }
+ 
++/* the syncpoint and the value it reaches when the job is done */
++void drm_tegra_fence_get(const struct drm_tegra_fence *fence,
++			 uint32_t *syncpt, uint32_t *value)
++{
++	*syncpt = fence->syncpt;
++	*value = fence->value;
++}
++
++/* 1 when the job is done, 0 when not, < 0 on error; never blocks (a wait
++ * with timeout 0 would: drmIoctl repeats it as long as it says EAGAIN) */
++int drm_tegra_fence_is_signaled(struct drm_tegra_fence *fence)
++{
++	struct drm_tegra_syncpt_read args;
++	int err;
++
++	if (!fence)
++		return -EINVAL;
++
++	memset(&args, 0, sizeof(args));
++	args.id = fence->syncpt;
++
++	err = drmCommandWriteRead(fence->drm->fd, DRM_TEGRA_SYNCPT_READ,
++				  &args, sizeof(args));
++	if (err < 0)
++		return err;
++
++	return (int32_t)(args.value - fence->value) >= 0;
++}
++
+ void drm_tegra_fence_free(struct drm_tegra_fence *fence)
+ {
+ 	free(fence);
+--- a/src/gallium/drivers/grate/grate_context.c	2026-12-27 02:00:54.563394699 +0100
++++ b/src/gallium/drivers/grate/grate_context.c	2026-12-27 02:01:19.541688986 +0100
+@@ -65,8 +65,13 @@
+  * copies for textures with a foreign pitch) on buffers the pending draws do
+  * not touch are collected in a 2D job of their own, which is sent right
+  * before the draws: they cannot depend on those draws and the draws come
+- * after them in program order. Sending waits for the job to finish, so the
+- * rest of the driver never sees work in flight.
++ * after them in program order.
++ *
++ * Sending does not wait for the job (GRATE_ASYNC=0: it does): each stream
++ * has at most one job running, the next job of the stream is sent when it
++ * is done, a job of one unit waits on the GPU for the other unit's running
++ * job (grate_stream_flush), the CPU waits when it maps a buffer a running
++ * job uses, and every pipe->flush waits for all of them.
+  */
+ /* send the 2D operations queued ahead of the draws (grate_gr2d_begin) */
+ void
+@@ -106,6 +111,7 @@
+    struct grate_context *context = grate_context(pcontext);
+ 
+    grate_flush_batch(context);
++   grate_context_idle(context);
+ 
+    if (context->primconvert)
+       util_primconvert_destroy(context->primconvert);
+@@ -117,6 +123,14 @@
+    FREE(context);
+ }
+ 
++/* everything sent so far has run */
++void
++grate_context_idle(struct grate_context *context)
++{
++   grate_stream_idle(&context->gr2d->stream);
++   grate_stream_idle(&context->gr3d->stream);
++}
++
+ static void
+ grate_context_flush(struct pipe_context *pcontext,
+                     struct pipe_fence_handle **pfence,
+@@ -124,6 +138,11 @@
+ {
+    grate_flush_batch(grate_context(pcontext));
+ 
++   /* jobs run asynchronously only inside a frame: at a flush the buffers go
++    * to other processes and contexts, and there are no fences that could
++    * tell them when the GPU is done (no native fence fd) */
++   grate_context_idle(grate_context(pcontext));
++
+    /* a frame boundary: other processes and contexts may write the buffers
+     * that are sampled through copies (grate_update_shadows) from now on */
+    grate_shadow_invalidate();
+@@ -167,6 +186,9 @@
+       return NULL;
+    }
+ 
++   context->gr2d->stream.other = &context->gr3d->stream;
++   context->gr3d->stream.other = &context->gr2d->stream;
++
+    slab_create_child(&context->transfer_pool, &screen->transfer_pool);
+ 
+    context->base.destroy = grate_context_destroy;
+--- a/src/gallium/drivers/grate/grate_context.h	2026-12-27 02:00:54.564394711 +0100
++++ b/src/gallium/drivers/grate/grate_context.h	2026-12-27 02:01:19.541688986 +0100
+@@ -24,6 +24,7 @@
+ bool grate_stencil_enabled(const struct grate_context *context);
+ void grate_flush_batch(struct grate_context *context);
+ void grate_flush_2d(struct grate_context *context);
++void grate_context_idle(struct grate_context *context);
+ struct pipe_fence_handle *grate_fence_create(void);
+ 
+ struct grate_channel {
+--- a/src/gallium/drivers/grate/grate_draw.c	2026-12-26 15:54:46.619293926 +0100
++++ b/src/gallium/drivers/grate/grate_draw.c	2026-12-27 02:08:44.556925146 +0100
+@@ -3,6 +3,7 @@
+ #include <math.h>
+ 
+ #include "pipe/p_state.h"
++#include "util/os_misc.h"
+ #include "util/u_bitcast.h"
+ #include "util/u_draw.h"
+ #include "util/u_helpers.h"
+@@ -305,6 +306,21 @@
+    return max;
+ }
+ 
++/* GRATE_BATCH_MIN: draws in a job sent early to an idle 3D unit */
++static int
++grate_batch_min(void)
++{
++   static int min;
++
++   if (!min) {
++      const char *env = os_get_option("GRATE_BATCH_MIN");
++      min = env ? atoi(env) : 8;
++      if (min < 1)
++         min = 1;
++   }
++   return min;
++}
++
+ static void
+ grate_draw_vbo(struct pipe_context *pcontext,
+                const struct pipe_draw_info *info,
+@@ -507,8 +523,12 @@
+       stream->status = GRATE_STREAM_CONSTRUCTION_FAILED;
+    }
+ 
++   /* GRATE_ASYNC: an idle 3D unit gets the draws collected so far, so it
++    * works while the CPU prepares the next ones */
+    if (alone || stream->draws >= grate_batch_max() ||
+-       stream->status != GRATE_STREAM_CONSTRUCT)
++       stream->status != GRATE_STREAM_CONSTRUCT ||
++       (grate_async() && stream->draws >= grate_batch_min() &&
++        grate_stream_is_idle(stream)))
+       grate_flush_batch(context);
+ }
+ 
+--- a/src/gallium/drivers/grate/grate_resource.c	2026-12-27 02:08:35.443818016 +0100
++++ b/src/gallium/drivers/grate/grate_resource.c	2026-12-27 02:08:35.417817710 +0100
+@@ -123,6 +123,14 @@
+         grate_stream_uses_bo(&context->gr2d->stream, resource->bo)))
+       grate_flush_batch(context);
+ 
++   /* ... and be done */
++   if (!(usage & PIPE_MAP_UNSYNCHRONIZED)) {
++      if (grate_stream_busy_uses_bo(&context->gr3d->stream, resource->bo))
++         grate_stream_idle(&context->gr3d->stream);
++      if (grate_stream_busy_uses_bo(&context->gr2d->stream, resource->bo))
++         grate_stream_idle(&context->gr2d->stream);
++   }
++
+    ptrans = slab_alloc(&context->transfer_pool);
+    if (!ptrans)
+       return NULL;
+--- a/src/gallium/drivers/grate/grate_stream.c	2026-12-26 15:54:46.607293777 +0100
++++ b/src/gallium/drivers/grate/grate_stream.c	2026-12-27 02:08:35.462818239 +0100
+@@ -40,6 +40,8 @@
+ #include <unistd.h>
+ #include <fcntl.h>
+ 
++#include "util/os_misc.h"
++
+ #include "host1x01_hardware.h"
+ #include "hw_host1x01_uclass.h"
+ #include "grate_stream.h"
+@@ -82,10 +84,73 @@
+    if (!stream)
+       return;
+ 
++   grate_stream_idle(stream);
+    drm_tegra_job_free(stream->job);
+    for (unsigned i = 0; i < stream->num_held; i++)
+       drm_tegra_bo_unref(stream->held[i]);
+    free(stream->held);
++   free(stream->busy_held);
++}
++
++bool
++grate_async(void)
++{
++   static int async = -1;
++
++   if (async < 0) {
++      /* on Android also the property mesa.grate.async (off = as before;
++       * Mesa ignores one-character property values) */
++      const char *env = os_get_option("GRATE_ASYNC");
++      async = env ? strcmp(env, "off") && atoi(env) != 0 : 1;
++   }
++   return async;
++}
++
++static void
++release_busy(struct grate_stream *stream)
++{
++   drm_tegra_fence_free(stream->busy);
++   stream->busy = NULL;
++   drm_tegra_job_free(stream->busy_job);
++   stream->busy_job = NULL;
++   for (unsigned i = 0; i < stream->num_busy_held; i++)
++      drm_tegra_bo_unref(stream->busy_held[i]);
++   stream->num_busy_held = 0;
++}
++
++void
++grate_stream_idle(struct grate_stream *stream)
++{
++   if (!stream->busy)
++      return;
++
++   int err = drm_tegra_fence_wait_timeout(stream->busy, 4000);
++   if (err != 0)
++      ErrorMsg("drm_tegra_fence_wait_timeout() failed %d\n", err);
++   release_busy(stream);
++}
++
++bool
++grate_stream_is_idle(struct grate_stream *stream)
++{
++   if (!stream->busy)
++      return true;
++   if (drm_tegra_fence_is_signaled(stream->busy) == 0)
++      return false;
++   release_busy(stream);
++   return true;
++}
++
++bool
++grate_stream_busy_uses_bo(const struct grate_stream *stream,
++                          const struct drm_tegra_bo *bo)
++{
++   if (!stream->busy)
++      return false;
++   for (unsigned i = 0; i < stream->num_busy_held; i++)
++      if (stream->busy_held[i] == bo)
++         return true;
++   return false;
+ }
+ 
+ /*
+@@ -166,6 +231,24 @@
+       goto cleanup;
+    }
+ 
++   if (stream->wait_slot) {
++      /* one job of a stream at a time: the next one is built while the
++       * GPU runs this one, and sent when it is done */
++      grate_stream_idle(stream);
++
++      /* the other unit's last job comes first: the units run in parallel,
++       * so the wait is a host1x command at the start of this job, the CPU
++       * does not wait for it */
++      struct grate_stream *other = stream->other;
++      if (other && !grate_stream_is_idle(other)) {
++         uint32_t syncpt, value;
++         drm_tegra_fence_get(other->busy, &syncpt, &value);
++         stream->wait_slot[0] = host1x_opcode_setclass(0x01 /* host1x class */,
++                                                       host1x_uclass_wait_syncpt_r(), 1);
++         stream->wait_slot[1] = host1x_class_host_wait_syncpt(syncpt, value);
++      }
++   }
++
+    if (grate_cpu_dirty)
+       grate_evict_cpu_cache();
+ 
+@@ -176,6 +259,23 @@
+       goto cleanup;
+    }
+ 
++   if (stream->wait_slot) {
++      /* the job keeps its buffers until it is done */
++      struct drm_tegra_bo **held = stream->busy_held;
++      unsigned max = stream->max_busy_held;
++
++      stream->busy = fence;
++      stream->busy_held = stream->held;
++      stream->max_busy_held = stream->max_held;
++      stream->num_busy_held = stream->num_held;
++      stream->held = held;
++      stream->max_held = max;
++      stream->num_held = 0;
++      stream->busy_job = stream->job;
++      stream->job = NULL;
++      goto cleanup;
++   }
++
+    result = drm_tegra_fence_wait_timeout(fence, 4000);
+    if (result != 0) {
+       ErrorMsg("drm_tegra_fence_wait_timeout() failed %d\n", result);
+@@ -191,6 +291,7 @@
+       drm_tegra_bo_unref(stream->held[i]);
+    stream->num_held = 0;
+    stream->draws = 0;
++   stream->wait_slot = NULL;
+ 
+    stream->job = NULL;
+    stream->status = GRATE_STREAM_FREE;
+@@ -328,6 +429,15 @@
+    stream->start = stream->buffer.pushbuf->ptr;
+    stream->status = GRATE_STREAM_CONSTRUCT;
+ 
++   /* room for a wait on the other unit (grate_stream_flush); two no-ops
++    * when there is nothing to wait for */
++   stream->wait_slot = NULL;
++   if (grate_async()) {
++      stream->wait_slot = stream->buffer.pushbuf->ptr;
++      grate_stream_push(stream, host1x_opcode_nonincr(0, 0));
++      grate_stream_push(stream, host1x_opcode_nonincr(0, 0));
++   }
++
+    return 0;
+ }
+ 
+--- a/src/gallium/drivers/grate/grate_stream.h	2026-12-26 15:54:46.607293777 +0100
++++ b/src/gallium/drivers/grate/grate_stream.h	2026-12-27 02:01:19.542688998 +0100
+@@ -62,6 +62,17 @@
+    uint32_t *start;   /* first word of the job's command buffer */
+    struct drm_tegra_bo **held;
+    unsigned num_held, max_held;
++
++   /* GRATE_ASYNC: the job sent last, maybe still running, and the buffers it
++    * keeps alive until it is done (grate_stream_idle) */
++   struct drm_tegra_fence *busy;
++   struct drm_tegra_job *busy_job;   /* its command buffer must not be reused */
++   struct drm_tegra_bo **busy_held;
++   unsigned num_busy_held, max_busy_held;
++   /* the other unit's stream (gr2d <-> gr3d): a job waits on the 2D/3D unit
++    * for that stream's busy job before it starts */
++   struct grate_stream *other;
++   uint32_t *wait_slot;   /* two words at the start of the job for that wait */
+ };
+ 
+ /*
+@@ -113,6 +124,23 @@
+ int
+ grate_stream_flush(struct grate_stream *stream);
+ 
++/* submissions do not wait for the job (GRATE_ASYNC=0: they do, as before) */
++bool
++grate_async(void);
++
++/* wait until the stream's busy job is done */
++void
++grate_stream_idle(struct grate_stream *stream);
++
++/* no job of the stream is running (asks the kernel when one may be) */
++bool
++grate_stream_is_idle(struct grate_stream *stream);
++
++/* the busy job uses the buffer */
++bool
++grate_stream_busy_uses_bo(const struct grate_stream *stream,
++                          const struct drm_tegra_bo *bo);
++
+ /* Workaround for kernels that map buffers cached for user space without any
+  * cache maintenance (tegra-drm cached_mmap=1 on the Android boot of this
+  * tablet): with GRATE_EVICT_CPU_CACHE_MB=n the CPU caches are pushed out by

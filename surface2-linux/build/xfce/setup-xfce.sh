@@ -128,3 +128,7 @@ systemctl disable -q phosh.service 2>/dev/null || true
 systemctl enable -q lightdm.service 2>/dev/null || true
 echo /usr/sbin/lightdm > /etc/X11/default-display-manager
 echo "setup-xfce: done"
+
+# The Windows button under the screen is KEY_LEFTMETA on the "GPIO Buttons" device: one press
+# shows the desktop, the next brings the windows back.  (Run inside the user's session.)
+xfconf-query -c xfce4-keyboard-shortcuts -p "/xfwm4/custom/Super_L" -n -t string -s show_desktop_key 2>/dev/null || true

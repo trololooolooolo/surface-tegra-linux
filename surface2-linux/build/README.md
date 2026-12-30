@@ -1,5 +1,7 @@
 # build/ — Ubuntu armhf with Phosh on the Surface 2 (USB installer → eMMC)
 
+> Historical: stages 01–06 build the old 5.17 + Phosh system. The current system (kernel 7.4, XFCE) and native Android (`android/`) are described in [`../INSTALL.md`](../INSTALL.md).
+
 Implements `../task-fable-build.md`. Everything here runs locally on the VM; **no script touches the physical device or medium** — the result is the `out/media/` directory, whose contents you copy onto a FAT32 flash drive.
 
 ## Stages

@@ -1,0 +1,375 @@
+grate: mipmaps for power-of-two textures, glGenerateMipmap, scaled and level blits on the CPU.
+Power-of-two textures with mipmaps use libgrate's layout (levels one after another, rows aligned to 16 bytes each) and are sampled with TEXTURE_DESC2.MAX_LOD and MINFILTER_LINEAR_BETWEEN; before, only the base level was ever sampled. Non-power-of-two textures stay base-level only: their DESC2 has no MAX_LOD field (it overlaps the height).
+pipe->generate_mipmap does a 2x2 box filter on the CPU; pipe->blit sends scaled blits and blits from/to levels other than 0 to the CPU path (the 2D copy addresses level 0 and does not scale) instead of copying the wrong rectangle.
+
+--- a/src/gallium/drivers/grate/grate_resource.c
++++ b/src/gallium/drivers/grate/grate_resource.c
+@@ -2,6 +2,7 @@
+ #include <unistd.h>
+ #include <errno.h>
+ #include <stdio.h>
++#include <math.h>
+ 
+ #include "util/format/u_format.h"
+ #include "util/u_inlines.h"
+@@ -166,15 +167,14 @@
+    ptrans->level = level;
+    ptrans->usage = usage;
+    ptrans->box = *box;
+-   ptrans->stride = resource->pitch;
++   unsigned pitch;
++   ret = (uint8_t *)ret + grate_level_offset(resource, level, &pitch);
++   ptrans->stride = pitch;
+    ptrans->layer_stride = ptrans->stride;
+    *transfer = ptrans;
+ 
+-   for (unsigned l = 0; l < level; l++)
+-      ret = (uint8_t *)ret + resource->pitch * u_minify(presource->height0, l);
+-
+    return (uint8_t *)ret +
+-          box->y * resource->pitch +
++          box->y * pitch +
+           box->x * util_format_get_blocksize(presource->format);
+ }
+ 
+@@ -238,6 +238,40 @@
+    }
+ }
+ 
++bool
++grate_resource_mip_layout(const struct grate_resource *res)
++{
++   return res->b.last_level > 0 && res->b.target != PIPE_BUFFER &&
++          util_is_power_of_two_nonzero(res->b.width0) &&
++          util_is_power_of_two_nonzero(res->b.height0) &&
++          !util_format_is_depth_or_stencil(res->b.format);
++}
++
++unsigned
++grate_level_offset(const struct grate_resource *res, unsigned level,
++                   unsigned *pitch)
++{
++   unsigned offset = 0, bs = util_format_get_blocksize(res->b.format);
++
++   if (!grate_resource_mip_layout(res)) {
++      /* one pitch for every level; only the base level is ever sampled */
++      for (unsigned l = 0; l < level; l++)
++         offset += res->pitch * u_minify(res->b.height0, l);
++      if (pitch)
++         *pitch = res->pitch;
++      return offset;
++   }
++
++   /* power-of-two textures with mipmaps: the levels follow each other, each
++    * with rows of its own width aligned to 16 bytes (libgrate's layout, which
++    * is what the texture unit reads with TEXTURE_DESC2.MAX_LOD) */
++   for (unsigned l = 0; l < level; l++)
++      offset += align(u_minify(res->b.width0, l) * bs, 16) * u_minify(res->b.height0, l);
++   if (pitch)
++      *pitch = level ? align(u_minify(res->b.width0, level) * bs, 16) : res->pitch;
++   return offset;
++}
++
+ unsigned
+ grate_texture_pitch(unsigned width, unsigned height, enum pipe_format format)
+ {
+@@ -292,11 +326,16 @@
+       resource->format = format;
+    }
+ 
+-   /* mipmaps are kept so that uploads have somewhere to go, but only the
+-    * base level is ever sampled */
+-   size = 0;
+-   for (unsigned level = 0; level <= template->last_level; level++)
+-      size += resource->pitch * u_minify(height, level);
++   /* power-of-two textures keep their mipmaps in the layout the texture unit
++    * samples (grate_level_offset); for the others the levels only give the
++    * uploads somewhere to go, the base level alone is sampled */
++   if (grate_resource_mip_layout(resource))
++      size = grate_level_offset(resource, template->last_level + 1, NULL);
++   else {
++      size = 0;
++      for (unsigned level = 0; level <= template->last_level; level++)
++         size += resource->pitch * u_minify(height, level);
++   }
+ 
+    err = drm_tegra_bo_new(&resource->bo, screen->drm, flags, size);
+    if (err < 0) {
+@@ -415,6 +454,21 @@
+           util_format_has_alpha(df) && !util_format_has_alpha(sf);
+ }
+ 
++/* what the 2D copy cannot do: scaling and mipmap levels other than 0
++ * (it addresses level 0 of both buffers and copies the size of the target) */
++static bool
++blit_needs_cpu(const struct pipe_blit_info *info)
++{
++   if (blit_needs_conversion(info))
++      return true;
++   if (util_format_is_depth_or_stencil(info->src.format) ||
++       util_format_is_depth_or_stencil(info->dst.format))
++      return false;
++   return info->src.level || info->dst.level ||
++          info->src.box.width != info->dst.box.width ||
++          abs(info->src.box.height) != info->dst.box.height;
++}
++
+ static bool
+ grate_blit_cpu(struct pipe_context *pcontext, const struct pipe_blit_info *info)
+ {
+@@ -423,11 +477,13 @@
+    struct pipe_box sbox = *sb;
+    bool flip = sb->height < 0;
+    unsigned w = db->width, h = db->height;
++   unsigned sw = sb->width, sh = abs(sb->height);
+ 
+-   /* same size only (a y-flip is allowed: glReadPixels from a window) */
+-   if (sb->width != db->width || abs(sb->height) != db->height ||
+-       db->width <= 0 || db->height <= 0 || sb->depth != 1 || db->depth != 1 ||
+-       info->scissor_enable)
++   /* a y-flip is allowed (glReadPixels from a window) */
++   if (db->width <= 0 || db->height <= 0 || sb->width <= 0 || sb->height == 0 ||
++       sb->depth != 1 || db->depth != 1 || info->scissor_enable ||
++       util_format_is_pure_integer(info->src.format) ||
++       util_format_is_pure_integer(info->dst.format))
+       return false;
+ 
+    if (flip) {
+@@ -435,9 +491,15 @@
+       sbox.height = -sb->height;
+    }
+ 
++   /* the same resource on both sides (mipmap levels): the source through the
++    * ordinary mapping, the read-only one may hold stale lines of it */
++   unsigned susage = PIPE_MAP_READ;
++   if (info->src.resource == info->dst.resource)
++      susage |= PIPE_MAP_WRITE;
++
+    const uint8_t *s = pipe_texture_map(pcontext, info->src.resource,
+-                                       info->src.level, sbox.z, PIPE_MAP_READ,
+-                                       sbox.x, sbox.y, w, h, &st);
++                                       info->src.level, sbox.z, susage,
++                                       sbox.x, sbox.y, sw, sh, &st);
+    if (!s)
+       return false;
+    uint8_t *d = pipe_texture_map(pcontext, info->dst.resource, info->dst.level,
+@@ -447,10 +509,55 @@
+       return false;
+    }
+ 
+-   for (unsigned y = 0; y < h; y++) {
+-      const uint8_t *row = s + (flip ? h - 1 - y : y) * st->stride;
+-      util_format_translate(info->dst.format, d + y * dt->stride, dt->stride, 0, 0,
+-                            info->src.format, row, st->stride, 0, 0, w, 1);
++   if (sw == w && sh == h) {
++      for (unsigned y = 0; y < h; y++) {
++         const uint8_t *row = s + (flip ? h - 1 - y : y) * st->stride;
++         util_format_translate(info->dst.format, d + y * dt->stride, dt->stride, 0, 0,
++                               info->src.format, row, st->stride, 0, 0, w, 1);
++      }
++   } else {
++      /* scaled: through float RGBA, nearest or bilinear */
++      float *r0 = malloc(sizeof(float) * 4 * (sw * 2 + w));
++      if (!r0) {
++         pipe_texture_unmap(pcontext, dt);
++         pipe_texture_unmap(pcontext, st);
++         return false;
++      }
++      float *r1 = r0 + 4 * sw, *out = r1 + 4 * sw;
++      bool linear = info->filter == PIPE_TEX_FILTER_LINEAR;
++
++      for (unsigned y = 0; y < h; y++) {
++         float fy = (y + 0.5f) * sh / h - (linear ? 0.5f : 0.0f);
++         int y0 = linear ? (int)floorf(fy) : (int)fy;
++         float ty = linear ? fy - y0 : 0;
++         int y1 = y0 + 1;
++         y0 = CLAMP(y0, 0, (int)sh - 1);
++         y1 = CLAMP(y1, 0, (int)sh - 1);
++         if (flip) {
++            y0 = sh - 1 - y0;
++            y1 = sh - 1 - y1;
++         }
++         util_format_unpack_rgba(info->src.format, r0, s + y0 * st->stride, sw);
++         if (linear)
++            util_format_unpack_rgba(info->src.format, r1, s + y1 * st->stride, sw);
++         for (unsigned x = 0; x < w; x++) {
++            float fx = (x + 0.5f) * sw / w - (linear ? 0.5f : 0.0f);
++            int x0 = linear ? (int)floorf(fx) : (int)fx;
++            float tx = linear ? fx - x0 : 0;
++            int x1 = CLAMP(x0 + 1, 0, (int)sw - 1);
++            x0 = CLAMP(x0, 0, (int)sw - 1);
++            for (unsigned c = 0; c < 4; c++) {
++               float a = r0[x0 * 4 + c] * (1 - tx) + r0[x1 * 4 + c] * tx;
++               if (linear) {
++                  float b = r1[x0 * 4 + c] * (1 - tx) + r1[x1 * 4 + c] * tx;
++                  a = a * (1 - ty) + b * ty;
++               }
++               out[x * 4 + c] = a;
++            }
++         }
++         util_format_pack_rgba(info->dst.format, d + y * dt->stride, out, w);
++      }
++      free(r0);
+    }
+ 
+    pipe_texture_unmap(pcontext, dt);
+@@ -458,6 +565,63 @@
+    return true;
+ }
+ 
++/* glGenerateMipmap: 2x2 box filter on the CPU, level by level (the 2D unit
++ * would need its scaler and level addressing; this is not a per-frame path) */
++static bool
++grate_generate_mipmap(struct pipe_context *pcontext,
++                      struct pipe_resource *presource,
++                      enum pipe_format format,
++                      unsigned base_level, unsigned last_level,
++                      unsigned first_layer, unsigned last_layer)
++{
++   if (presource->target == PIPE_BUFFER || first_layer || last_layer ||
++       util_format_is_depth_or_stencil(format) || util_format_is_pure_integer(format) ||
++       util_format_is_compressed(format))
++      return false;
++
++   for (unsigned l = base_level + 1; l <= last_level; l++) {
++      unsigned sw = u_minify(presource->width0, l - 1), sh = u_minify(presource->height0, l - 1);
++      unsigned w = u_minify(presource->width0, l), h = u_minify(presource->height0, l);
++      struct pipe_transfer *st, *dt;
++      /* the level written just before is read back through the ordinary
++       * mapping (see grate_blit_cpu) */
++      unsigned susage = PIPE_MAP_READ | (l - 1 > base_level ? PIPE_MAP_WRITE : 0);
++      const uint8_t *s = pipe_texture_map(pcontext, presource, l - 1, 0, susage,
++                                          0, 0, sw, sh, &st);
++      if (!s)
++         return false;
++      uint8_t *d = pipe_texture_map(pcontext, presource, l, 0, PIPE_MAP_WRITE,
++                                    0, 0, w, h, &dt);
++      if (!d) {
++         pipe_texture_unmap(pcontext, st);
++         return false;
++      }
++      float *buf = malloc(sizeof(float) * 4 * (2 * sw + w));
++      if (!buf) {
++         pipe_texture_unmap(pcontext, dt);
++         pipe_texture_unmap(pcontext, st);
++         return false;
++      }
++      float *a = buf, *b = buf + 4 * sw, *out = b + 4 * sw;
++      for (unsigned y = 0; y < h; y++) {
++         unsigned y0 = MIN2(2 * y, sh - 1), y1 = MIN2(2 * y + 1, sh - 1);
++         util_format_unpack_rgba(format, a, s + y0 * st->stride, sw);
++         util_format_unpack_rgba(format, b, s + y1 * st->stride, sw);
++         for (unsigned x = 0; x < w; x++) {
++            unsigned x0 = MIN2(2 * x, sw - 1), x1 = MIN2(2 * x + 1, sw - 1);
++            for (unsigned c = 0; c < 4; c++)
++               out[x * 4 + c] = (a[x0 * 4 + c] + a[x1 * 4 + c] +
++                                 b[x0 * 4 + c] + b[x1 * 4 + c]) * 0.25f;
++         }
++         util_format_pack_rgba(format, d + y * dt->stride, out, w);
++      }
++      free(buf);
++      pipe_texture_unmap(pcontext, dt);
++      pipe_texture_unmap(pcontext, st);
++   }
++   return true;
++}
++
+ /* plain copy of a w x h rectangle by the 2D unit (bytes, no conversion) */
+ static void
+ gr2d_copy(struct grate_context *context,
+@@ -546,14 +710,15 @@
+    struct grate_context *context = grate_context(pcontext);
+    struct grate_resource *dst, *src;
+ 
+-   if (blit_needs_conversion(info)) {
++   if (blit_needs_cpu(info)) {
+       if (grate_blit_cpu(pcontext, info))
+          return;
+-      fprintf(stderr, "grate: blit %s -> %s %dx%d -> %dx%d not converted\n",
++      fprintf(stderr, "grate: blit %s -> %s %dx%d -> %dx%d (levels %u -> %u) not done right\n",
+               util_format_short_name(info->src.format),
+               util_format_short_name(info->dst.format),
+               info->src.box.width, info->src.box.height,
+-              info->dst.box.width, info->dst.box.height);
++              info->dst.box.width, info->dst.box.height,
++              info->src.level, info->dst.level);
+    }
+ 
+    dst = grate_resource(info->dst.resource);
+@@ -807,6 +972,7 @@
+ 
+    pcontext->resource_copy_region = grate_resource_copy_region;
+    pcontext->blit = grate_blit;
++   pcontext->generate_mipmap = grate_generate_mipmap;
+    pcontext->clear = grate_clear;
+    pcontext->flush_resource = grate_flush_resource;
+    pcontext->clear_render_target = grate_clear_render_target;
+--- a/src/gallium/drivers/grate/grate_resource.h
++++ b/src/gallium/drivers/grate/grate_resource.h
+@@ -35,6 +35,16 @@
+ int
+ grate_pixel_format(enum pipe_format format);
+ 
++/* levels of power-of-two textures with mipmaps have their own pitch and are
++ * laid out for the texture unit; other resources use one pitch for all */
++bool
++grate_resource_mip_layout(const struct grate_resource *res);
++
++/* byte offset of a mipmap level in the buffer, and its row pitch */
++unsigned
++grate_level_offset(const struct grate_resource *res, unsigned level,
++                   unsigned *pitch);
++
+ /* row pitch in bytes the texture unit uses for a width x height texture */
+ unsigned
+ grate_texture_pitch(unsigned width, unsigned height, enum pipe_format format);
+--- a/src/gallium/drivers/grate/grate_state.c
++++ b/src/gallium/drivers/grate/grate_state.c
+@@ -746,6 +746,23 @@
+ 
+       struct grate_resource *res = grate_resource(view->texture);
+       unsigned width = res->b.width0, height = res->b.height0;
++      unsigned offset = 0, max_lod = 0;
++      bool mip_layout = grate_resource_mip_layout(res);
++
++      /* power-of-two textures with mipmaps: from the view's first level to
++       * its last; everything else samples the base level */
++      if (mip_layout) {
++         unsigned first = view->u.tex.first_level;
++         unsigned last = MIN2(view->u.tex.last_level, res->b.last_level);
++
++         if (first) {
++            offset = grate_level_offset(res, first, NULL);
++            width = u_minify(width, first);
++            height = u_minify(height, first);
++         }
++         if (ss && ss->min_mip_filter != PIPE_TEX_MIPFILTER_NONE && last > first)
++            max_lod = last - first;
++      }
+ 
+       /* the texture unit returns true RGBA from B,G,R,A memory with format
+        * 0xe (BGRA8888) and from R,G,B,A memory with 0xd (RGBA8888); the
+@@ -771,8 +788,12 @@
+             desc1 |= TGR3D_TEXTURE_DESC1_WRAP_T_MIRRORED_REPEAT;
+       }
+ 
+-      /* only the base level is stored */
+-      desc2 = TGR3D_TEXTURE_DESC2_MIPMAP_DISABLE;
++      if (max_lod) {
++         desc2 = TGR3D_VAL(TEXTURE_DESC2, MAX_LOD, max_lod);
++         if (ss->min_mip_filter == PIPE_TEX_MIPFILTER_LINEAR)
++            desc1 |= TGR3D_TEXTURE_DESC1_MINFILTER_LINEAR_BETWEEN;
++      } else
++         desc2 = TGR3D_TEXTURE_DESC2_MIPMAP_DISABLE;
+       if (util_is_power_of_two_nonzero(width) &&
+           util_is_power_of_two_nonzero(height)) {
+          desc2 |= TGR3D_VAL(TEXTURE_DESC2, WIDTH_LOG2, util_logbase2(width));
+@@ -784,7 +805,7 @@
+       }
+ 
+       grate_stream_push(stream, host1x_opcode_incr(TGR3D_TEXTURE_POINTER(i), 1));
+-      grate_stream_push_reloc(stream, grate_texture_bo(res), 0);
++      grate_stream_push_reloc(stream, grate_texture_bo(res), offset);
+ 
+       grate_stream_push(stream, host1x_opcode_incr(TGR3D_TEXTURE_DESC1(i), 2));
+       grate_stream_push(stream, desc1);

@@ -1,0 +1,8 @@
+#!/bin/bash
+# a-shot FILE.png: screenshot of the Android display (screencap -p via SurfaceFlinger)
+OUT=${1:?usage: a-shot FILE.png}
+[ "$(id -u)" = 0 ] || exec sudo -n "$0" "$(realpath -m "$OUT")"
+"$(dirname "$0")/a" screencap -p > "$OUT" || { echo "a-shot: screencap failed" >&2; exit 1; }
+head -c 4 "$OUT" | grep -q PNG || { echo "a-shot: output is not a PNG" >&2; exit 1; }
+[ -n "${SUDO_UID:-}" ] && chown "$SUDO_UID:${SUDO_GID:-$SUDO_UID}" "$OUT"
+ls -l "$OUT"

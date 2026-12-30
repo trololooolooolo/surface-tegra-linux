@@ -1,0 +1,129 @@
+grate: GRATE_EVICT_CPU_CACHE_MB=n (off by default) - push the CPU caches out by reading n MiB around CPU access.
+Workaround for tegra-drm cached_mmap=1 (Android boot): user mappings of GPU buffers are cached and DMA_BUF_IOCTL_SYNC is a no-op there.
+
+diff -ruN a/src/gallium/drivers/grate/grate_resource.c b/src/gallium/drivers/grate/grate_resource.c
+--- a/src/gallium/drivers/grate/grate_resource.c	2026-12-26 15:14:49.853807688 +0100
++++ b/src/gallium/drivers/grate/grate_resource.c	2026-12-26 15:14:26.507563297 +0100
+@@ -15,6 +15,7 @@
+ #include "grate_context.h"
+ #include "grate_resource.h"
+ #include "grate_screen.h"
++#include "grate_stream.h"
+ 
+ #include "host1x01_hardware.h"
+ #include "tgr_3d.xml.h"
+@@ -119,6 +120,15 @@
+    if (!ptrans)
+       return NULL;
+ 
++   /* see grate_evict_cpu_cache(): stale lines out before a read, dirty
++    * ones out before the next job */
++   if (grate_evict_enabled()) {
++      if (usage & PIPE_MAP_READ)
++         grate_evict_cpu_cache();
++      if (usage & PIPE_MAP_WRITE)
++         grate_cpu_dirty = true;
++   }
++
+    /* Reading back more than a few rows (a whole frame for the window system,
+     * glReadPixels): through the read-only mapping, which the CPU caches.
+     * The cache sync it needs covers the whole buffer, so small reads stay on
+diff -ruN a/src/gallium/drivers/grate/grate_stream.c b/src/gallium/drivers/grate/grate_stream.c
+--- a/src/gallium/drivers/grate/grate_stream.c	2026-12-23 09:47:56.686170349 +0100
++++ b/src/gallium/drivers/grate/grate_stream.c	2026-12-26 15:12:24.000298284 +0100
+@@ -35,6 +35,7 @@
+ #include <stdlib.h>
+ #include <stdarg.h>
+ #include <stdint.h>
++#include <stdbool.h>
+ #include <string.h>
+ #include <unistd.h>
+ #include <fcntl.h>
+@@ -96,6 +97,56 @@
+  * that is reached when operations in the buffer are finished.
+  */
+ 
++bool grate_cpu_dirty;
++static int evict_mb = -1;
++static volatile uint32_t *evict_buf;
++static unsigned evict_count;
++
++static void
++evict_report(void)
++{
++   fprintf(stderr, "grate: CPU cache evicted %u times\n", evict_count);
++}
++
++bool
++grate_evict_enabled(void)
++{
++   if (evict_mb < 0) {
++      const char *env = getenv("GRATE_EVICT_CPU_CACHE_MB");
++      int mb = env ? atoi(env) : 0;
++      if (mb > 0) {
++         evict_buf = malloc((size_t)mb << 20);
++         if (!evict_buf)
++            mb = 0;
++         else {
++            /* written once: untouched pages would all be the one zero page */
++            memset((void *)evict_buf, 0x5a, (size_t)mb << 20);
++            fprintf(stderr, "grate: evicting %d MiB of CPU cache around CPU access "
++                    "(GRATE_EVICT_CPU_CACHE_MB)\n", mb);
++            atexit(evict_report);
++         }
++      }
++      evict_mb = mb > 0 ? mb : 0;
++   }
++   return evict_mb > 0;
++}
++
++void
++grate_evict_cpu_cache(void)
++{
++   if (!grate_evict_enabled())
++      return;
++   /* reads allocate in L1 and L2: every line held before (dirty ones are
++    * written back on the way out) is replaced */
++   uint32_t sum = 0;
++   size_t n = ((size_t)evict_mb << 20) / sizeof(uint32_t);
++   for (size_t i = 0; i < n; i += 64 / sizeof(uint32_t))
++      sum += evict_buf[i];
++   __asm__ volatile("" :: "r"(sum));
++   grate_cpu_dirty = false;
++   evict_count++;
++}
++
+ int
+ grate_stream_flush(struct grate_stream *stream)
+ {
+@@ -115,6 +166,9 @@
+       goto cleanup;
+    }
+ 
++   if (grate_cpu_dirty)
++      grate_evict_cpu_cache();
++
+    result = drm_tegra_job_submit(stream->job, &fence);
+    if (result != 0) {
+       ErrorMsg("drm_tegra_job_submit() failed %d\n", result);
+diff -ruN a/src/gallium/drivers/grate/grate_stream.h b/src/gallium/drivers/grate/grate_stream.h
+--- a/src/gallium/drivers/grate/grate_stream.h	2026-12-23 09:47:40.532979813 +0100
++++ b/src/gallium/drivers/grate/grate_stream.h	2026-12-26 15:08:55.252228224 +0100
+@@ -113,6 +113,17 @@
+ int
+ grate_stream_flush(struct grate_stream *stream);
+ 
++/* Workaround for kernels that map buffers cached for user space without any
++ * cache maintenance (tegra-drm cached_mmap=1 on the Android boot of this
++ * tablet): with GRATE_EVICT_CPU_CACHE_MB=n the CPU caches are pushed out by
++ * reading n MiB of scratch memory before a job runs after CPU writes, and
++ * before the CPU reads a buffer. Off (0) by default. */
++extern bool grate_cpu_dirty;
++void
++grate_evict_cpu_cache(void);
++bool
++grate_evict_enabled(void);
++
+ int
+ grate_stream_push(struct grate_stream *stream, uint32_t word);
+ 

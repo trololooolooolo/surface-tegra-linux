@@ -138,6 +138,79 @@ def die_with_parent():
     ctypes.CDLL(None).prctl(1, signal.SIGKILL)      # PR_SET_PDEATHSIG
 
 
+class TouchPacer:
+    """Thins out finger-move events before the page gets them.
+
+    WebKit hands every touch event to the page's main thread and scrolls only after the page has
+    answered.  The touchscreen reports 60-100 moves a second; on a heavy page (YouTube Music) one
+    move costs the page 40-130 ms, so the answers fall seconds behind the finger and audio starves.
+    While the page keeps up, a move is passed every GAP_FAST ms (no visible difference); when its
+    main thread is saturated (over 85 % of a core) the gap widens up to GAP_SLOW, so the page works on fewer, larger
+    steps.  SURFACE2_BROWSER_TOUCH_GAP=<ms> fixes the gap, =0 switches this off."""
+    GAP_FAST, GAP_SLOW = 14, 50
+
+    def __init__(self):
+        fixed = os.environ.get('SURFACE2_BROWSER_TOUCH_GAP', '')
+        self.fixed = int(fixed) if fixed.isdigit() else None
+        self.gap = self.fixed if self.fixed is not None else self.GAP_FAST
+        self.fingers = 0
+        self.last = 0            # time (ms, X server clock) of the last move that was passed on
+        self.timer = None
+        self.cpu = {}            # page process -> (main thread ticks, wall time)
+        self.dropped = self.passed = 0
+
+    def watch(self, view):
+        if self.fixed != 0:
+            view.connect('event', self.on_event)
+
+    def on_event(self, view, event):
+        kind = event.type
+        if kind == Gdk.EventType.TOUCH_BEGIN:
+            self.fingers += 1
+            self.last = event.get_time()
+            if self.timer is None and self.fixed is None:
+                self.cpu = {}
+                self.timer = GLib.timeout_add(200, self.tick)
+        elif kind in (Gdk.EventType.TOUCH_END, Gdk.EventType.TOUCH_CANCEL):
+            self.fingers = max(0, self.fingers - 1)
+        elif kind == Gdk.EventType.TOUCH_UPDATE and self.fingers == 1:      # two fingers: zoom, leave alone
+            now = event.get_time()
+            if 0 <= now - self.last < self.gap:
+                self.dropped += 1
+                return True
+            self.last = now
+            self.passed += 1
+        return False
+
+    def tick(self):
+        # busiest page process: share of one core its main thread used since the last tick
+        busy, now, me = 0.0, GLib.get_monotonic_time() / 1e6, str(os.getpid())
+        for pid in os.listdir('/proc'):
+            if not pid.isdigit():
+                continue
+            try:
+                stat = open('/proc/%s/task/%s/stat' % (pid, pid)).read()
+            except OSError:
+                continue
+            f = stat[stat.rindex(')') + 2:].split()
+            if f[1] != me or 'WebKitWebProces' not in stat:
+                continue
+            ticks = int(f[11]) + int(f[12])
+            if pid in self.cpu and now > self.cpu[pid][1]:
+                busy = max(busy, (ticks - self.cpu[pid][0]) / 100.0 / (now - self.cpu[pid][1]))
+            self.cpu[pid] = (ticks, now)
+        if busy > 0.85:
+            self.gap = min(self.GAP_SLOW, int(self.gap * 1.6) + 1)
+        elif busy < 0.5:
+            self.gap = max(self.GAP_FAST, int(self.gap / 1.6))
+        if self.fixed is not None:
+            self.gap = self.fixed
+        if self.fixed is not None or (self.fingers == 0 and self.gap == self.GAP_FAST):
+            self.timer = None
+            return False
+        return True
+
+
 class YtEmbed:
     """mpv in a child window of the browser, placed over the rectangle the page reports."""
 
@@ -405,6 +478,19 @@ class Browser(Gtk.ApplicationWindow):
         self.content = WebKit2.UserContentManager()
         self.filter = None
         self.adblock = not os.path.exists(ADBLOCK_OFF_FILE) and os.environ.get('SURFACE2_BROWSER_ADBLOCK') != '0'
+        # YouTube Music: its own move handlers are skipped while a finger scrolls the side panel
+        yfile = '/usr/local/share/surface2-browser/ytmusic.js'
+        if os.path.exists(yfile) and os.environ.get('SURFACE2_BROWSER_YTMUSIC') != '0':
+            self.content.add_script(WebKit2.UserScript.new(
+                open(yfile).read(), WebKit2.UserContentInjectedFrames.TOP_FRAME,
+                WebKit2.UserScriptInjectionTime.START, ['*://music.youtube.com/*'], None))
+        # endless animations on invisible elements cost half a core: build/browser/calm.js
+        calm = '/usr/local/share/surface2-browser/calm.js'
+        if os.path.exists(calm) and os.environ.get('SURFACE2_BROWSER_CALM') != '0':
+            self.content.add_script(WebKit2.UserScript.new(
+                open(calm).read(), WebKit2.UserContentInjectedFrames.ALL_FRAMES,
+                WebKit2.UserScriptInjectionTime.END, None, None))
+        self.pacer = TouchPacer()
         self.embed = None
         if YT_MODE == 'embed' and os.path.exists(YT_SHARE + '/page.js') and GLib.find_program_in_path('mpv'):
             self.embed = YtEmbed(self)
@@ -422,6 +508,15 @@ class Browser(Gtk.ApplicationWindow):
         self.player_id = None
 
         self.settings = WebKit2.Settings()
+        # experiments: SURFACE2_BROWSER_FEATURES="AsyncOverflowScrolling=0,Name=1" flips WebKit's
+        # runtime feature switches (WebKit2.Settings.get_all_features() lists them)
+        wanted = dict(x.split('=') for x in os.environ.get('SURFACE2_BROWSER_FEATURES', '').split(',') if '=' in x)
+        if wanted:
+            features = WebKit2.Settings.get_all_features()
+            for i in range(features.get_length()):
+                f = features.get(i)
+                if f.get_identifier() in wanted:
+                    self.settings.set_feature_enabled(f, wanted[f.get_identifier()] == '1')
         self.settings.set_enable_smooth_scrolling(True)
         self.settings.set_enable_developer_extras(False)
         # WebGL here would need ES 3.0 features; pages fall back to 2D canvases without it
@@ -481,7 +576,41 @@ class Browser(Gtk.ApplicationWindow):
         self.status.get_style_context().add_class('s2status')
         box.pack_start(self.status, False, False, 0)
         self.note('Rendering: ' + ('graphics (GPU)' if MODE == 'GPU' else 'CPU'))
+        # Diagnostics: with SURFACE2_BROWSER_DEBUG=1, SIGUSR1 runs /tmp/s2-eval.js in the tab in
+        # front and writes the result to /tmp/s2-eval.out (see build/browser/tests/s2eval.sh).
+        if os.environ.get('SURFACE2_BROWSER_DEBUG') == '1':
+            import signal
+            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, self.debug_eval)
+            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR2, self.debug_pacer)
         self.load_filter()
+
+    def debug_pacer(self):
+        p = self.pacer
+        with open('/tmp/s2-pacer.out', 'w') as f:
+            f.write('gap %d ms, passed %d, dropped %d\n' % (p.gap, p.passed, p.dropped))
+        try:                                    # /tmp/s2-pacer.in: "40" fixes the gap, "0" = off, "auto"
+            want = open('/tmp/s2-pacer.in').read().strip()
+            os.unlink('/tmp/s2-pacer.in')
+            p.fixed = int(want) if want.isdigit() else None
+            p.gap = p.fixed if p.fixed is not None else p.GAP_FAST
+        except OSError:
+            pass
+        p.passed = p.dropped = 0
+        return True
+
+    def debug_eval(self):
+        def done(view, res):
+            try:
+                out = view.evaluate_javascript_finish(res).to_string()
+            except GLib.Error as e:
+                out = 'ERROR ' + e.message
+            with open('/tmp/s2-eval.out', 'w') as f:
+                f.write(out + '\n')
+        try:
+            self.view().evaluate_javascript(open('/tmp/s2-eval.js').read(), -1, None, None, None, done)
+        except OSError:
+            pass
+        return True
 
     # ---- ad blocking
     def load_filter(self):
@@ -565,6 +694,7 @@ class Browser(Gtk.ApplicationWindow):
         head.pack_start(close, False, False, 0)
         head.show_all()
 
+        self.pacer.watch(view)
         view.connect('notify::title', lambda v, p: label.set_text(v.get_title() or 'New tab'))
         view.connect('notify::uri', lambda v, p: self.sync(v))
         view.connect('notify::uri', self.on_uri)
@@ -766,7 +896,7 @@ class Browser(Gtk.ApplicationWindow):
 
 class App(Gtk.Application):
     def __init__(self):
-        super().__init__(application_id='pl.surface2.Browser',
+        super().__init__(application_id=os.environ.get('SURFACE2_BROWSER_APPID', 'pl.surface2.Browser'),
                          flags=Gio.ApplicationFlags.HANDLES_OPEN)
         self.window = None
 

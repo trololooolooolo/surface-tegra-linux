@@ -1,0 +1,23 @@
+#!/bin/sh
+# busybox udhcpc event script for the sidecar (runs inside the Ubuntu chroot; /run is a tmpfs).
+# Environment from udhcpc: interface ip subnet/mask router dns domain.
+RESOLV=/run/systemd/resolve/stub-resolv.conf   # /etc/resolv.conf points here on this Ubuntu
+case "$1" in
+deconfig)
+	ip -4 addr flush dev "$interface"
+	ip link set "$interface" up
+	;;
+bound|renew)
+	# renew with the same address must not drop it (keeps ssh sessions alive)
+	ip -4 addr show dev "$interface" | grep -q "inet $ip/" || ip -4 addr flush dev "$interface"
+	ip addr replace "$ip/${mask:-24}" dev "$interface"
+	ip route replace default via "${router%% *}" dev "$interface" 2>/dev/null
+	echo "${router%% *}" > /run/sidecar/gw
+	mkdir -p "${RESOLV%/*}"
+	: > "$RESOLV"
+	[ -n "$domain" ] && echo "search $domain" >> "$RESOLV"
+	for d in $dns; do echo "nameserver $d" >> "$RESOLV"; done
+	echo "udhcpc: $1 $interface $ip/${mask:-24} gw ${router%% *} dns $dns" 2>/dev/null > /dev/kmsg
+	;;
+esac
+exit 0

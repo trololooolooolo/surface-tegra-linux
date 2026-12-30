@@ -1,0 +1,13 @@
+#!/bin/bash
+# a-reboot: clean reboot back to Ubuntu. Android's init gets sys.powerctl=reboot (it stops
+# services and unmounts); if the tablet is still up after 60 s the sidecar hard-reboots
+# (sync, emergency remount ro, reboot). The next boot is the default kernel (Ubuntu), because
+# kswitch's test entry is one-shot and /android/next was consumed by this boot.
+[ "$(id -u)" = 0 ] || exec sudo -n "$0" "$@"
+A=/android
+[ -c /dev/kmsg ] && echo "s2-sidecar: a-reboot requested" 2>/dev/null > /dev/kmsg
+sync
+"$(dirname "$0")/a" 'setprop sys.powerctl reboot,a-reboot' && echo "sys.powerctl set, waiting 60 s"
+sleep 60
+echo "a-reboot: still running, asking the sidecar for a hard reboot"
+touch $A/reboot-now

@@ -1,0 +1,11 @@
+--- a/src/egl/main/eglapi.c	2026-12-26 15:21:48.043312022 +0100
++++ b/src/egl/main/eglapi.c	2026-12-26 15:21:48.060312209 +0100
+@@ -619,7 +619,7 @@
+    if (!disp->Initialized) {
+       /* set options */
+       disp->Options.ForceSoftware =
+-         env_var_as_boolean("LIBGL_ALWAYS_SOFTWARE", false);
++         env_var_as_boolean("GRATE_ALWAYS_SOFTWARE", false); /* Android: LIBGL_ALWAYS_SOFTWARE is exported system-wide for the gralloc's own Mesa */
+       if (disp->Options.ForceSoftware)
+          _eglLog(_EGL_DEBUG, "Found 'LIBGL_ALWAYS_SOFTWARE' set, will use a CPU renderer");
+ 

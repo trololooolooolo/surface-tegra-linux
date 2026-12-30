@@ -1,0 +1,26 @@
+grate drm: initialise bo_list/push_list of imported buffers (dma-buf, flink name).
+Left zeroed, the second import of the same dma-buf in one process crashed in list_del() inside lookup_bo().
+
+diff -ruN a/src/gallium/drivers/grate/drm/tegra.c b/src/gallium/drivers/grate/drm/tegra.c
+--- a/src/gallium/drivers/grate/drm/tegra.c	2026-12-23 22:51:25.818672575 +0100
++++ b/src/gallium/drivers/grate/drm/tegra.c	2026-12-26 15:14:49.841807563 +0100
+@@ -897,6 +897,8 @@
+ 	}
+ 
+ 	drmHashInsert(drm->name_table, name, bo);
++	list_inithead(&bo->push_list);
++	list_inithead(&bo->bo_list);
+ 	p_atomic_set(&bo->ref, 1);
+ 	bo->name = name;
+ 	bo->handle = args.handle;
+@@ -984,6 +986,10 @@
+ 	 * and made every import fail */
+ 	lseek(fd, 0, SEEK_SET);
+ 
++	/* lookup_bo() and drm_tegra_bo_free() walk these lists: left zeroed,
++	 * the second import of the same dma-buf crashed in list_del() */
++	list_inithead(&bo->push_list);
++	list_inithead(&bo->bo_list);
+ 	p_atomic_set(&bo->ref, 1);
+ 	bo->handle = handle;
+ 	bo->flags = flags;

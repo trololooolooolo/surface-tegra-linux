@@ -1,0 +1,10 @@
+# Bluetooth HCI HAL over the kernel's HCI user channel (AOSP btlinux, built by build/android/bluetooth/build-hal.sh).
+# hci0 is created by the sidecar (hciattach on /dev/ttyTHS1, boot/sidecar/run.sh android_bt); the HAL binds
+# HCI_CHANNEL_USER on it when Bluetooth is switched on and blocks the first rfkill "bluetooth" switch when off.
+service btlinux-1.1 /vendor/bin/hw/android.hardware.bluetooth@1.1-service.btlinux
+    interface android.hardware.bluetooth@1.0::IBluetoothHci default
+    interface android.hardware.bluetooth@1.1::IBluetoothHci default
+    class hal
+    user bluetooth
+    group bluetooth net_admin net_bt_admin
+    capabilities NET_ADMIN SYS_NICE
