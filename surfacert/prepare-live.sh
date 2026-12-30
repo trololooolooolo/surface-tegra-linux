@@ -22,7 +22,7 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openssh-server
 
 echo "==> [2/4] Claude's public key"
 mkdir -p ~/.ssh && chmod 700 ~/.ssh
-KEY='ssh-ed25519 AAAA...YOUR-PUBLIC-KEY... you@host'
+KEY='ssh-ed25519 AAAA...YOUR-PUBLIC-KEY... you@host'   # put your own public key here
 grep -qF "$KEY" ~/.ssh/authorized_keys 2>/dev/null || echo "$KEY" >> ~/.ssh/authorized_keys
 chmod 600 ~/.ssh/authorized_keys
 

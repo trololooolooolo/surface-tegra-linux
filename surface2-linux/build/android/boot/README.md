@@ -18,6 +18,7 @@ by `kswitch try` (called from `android-boot`).
 /android/stay, /android/reboot-now     control files for the sidecar watchdog
 /android/no-audio                      no sound server in the sidecar, null audio HAL (initramfs)
 /android/overlay/btservices/app/       Bluetooth.apk, overlaid onto the flattened btservices APEX (initramfs)
+/android/no-ssh                        the sidecar does not start sshd on port 2222 (untested)
 /android/no-bt                         no hciattach in the sidecar, no Bluetooth.apk overlay
 /android/no-camera                     no sensor modules / v4l2loopback / s2cam in the sidecar
 /android/camera-test                   sidecar stores raw test frames of both sensors in the log dir

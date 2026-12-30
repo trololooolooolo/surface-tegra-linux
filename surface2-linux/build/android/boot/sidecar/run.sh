@@ -128,7 +128,7 @@ network() {
 		>> "$LOGD/udhcpc.log" 2>&1; log "udhcpc exited rc=$?"; sleep 5; done ) &
 	i=0; while ! ip -4 addr show mlan0 | grep -q inet && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
 	log "mlan0: $(ip -br -4 addr show mlan0)"
-	sshd_loop &
+	if [ -e /android/no-ssh ]; then log "/android/no-ssh: sshd not started (no remote access to the sidecar)"; else sshd_loop & fi
 	android_net &
 	zram_swap
 	rule_keeper &

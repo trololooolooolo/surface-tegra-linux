@@ -226,9 +226,10 @@ zram swap, `tune_android` (animations off, error dialogs hidden, `performance` g
 **Security: the sidecar starts Ubuntu's `sshd` on port 2222** (all interfaces, i.e. your Wi-Fi LAN), with
 Ubuntu's host keys and users' `authorized_keys` and `UsePAM=no`. Whoever holds a key Ubuntu accepts — our
 installers put the installer's key into `root`'s `authorized_keys` as well as `surface`'s — gets a **root
-shell** next to Android, and `a <cmd>` runs commands as root inside Android. There is **no off-switch file**:
-to disable it, delete the `sshd_loop &` line in `build/android/boot/sidecar/run.sh` before `deploy.sh` (you then
-lose the helpers below and depend on the watchdog or a power cycle to get back). Android runs with SELinux off.
+shell** next to Android, and `a <cmd>` runs commands as root inside Android. To switch it off, create the file
+`/android/no-ssh` from Ubuntu before `android-boot` (added 2026-12-31, not yet tested on the tablet): you then
+lose the helpers below and depend on the watchdog (`MAX_MINUTES`, unless `/android/stay` exists) or a power
+cycle to get back to Ubuntu. Android runs with SELinux off.
 
 Helpers in `/android/sidecar/bin` (on the PATH of the sidecar's ssh): `a [cmd]`, `a-shot file.png`, `a-reboot`,
 `a-audio`, `a-bench` (Settings scrolling), `a-bench-drawer`, `a-crc` (display-controller frame CRCs).
@@ -242,6 +243,7 @@ Control files in `/android/`:
 | `no-net` | no veth/dnsmasq network for Android (the sidecar keeps its own Wi-Fi and sshd) |
 | `no-audio` | no PipeWire in the sidecar, null audio HAL (not checked with a full boot) |
 | `no-zram` | no zram swap |
+| `no-ssh` | the sidecar does not start `sshd` on port 2222 (no remote shell; untested) |
 | `no-bt` | no `hciattach`, no Bluetooth.apk overlay, no BT permission grants |
 | `no-camera` | no camera modules / v4l2loopback / s2cam |
 | `camera-on` | offer the cameras on the llvmpipe variant too (on by default with `PROPS=*.grate`) |
