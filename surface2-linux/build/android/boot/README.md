@@ -21,6 +21,7 @@ by `kswitch try` (called from `android-boot`).
 /android/no-ssh                        the sidecar does not start sshd on port 2222 (untested)
 /android/no-bt                         no hciattach in the sidecar, no Bluetooth.apk overlay
 /android/no-camera                     no sensor modules / v4l2loopback / s2cam in the sidecar
+/android/no-blank                      no idle blanking (backlight stays on; the power button then does nothing)
 /android/camera-test                   sidecar stores raw test frames of both sensors in the log dir
 /android/camera-on                     offer the cameras to Android also on the llvmpipe variant (on PROPS=*.grate they are offered by default)
 /android/sidecar/modules/              out-of-tree modules for the Android kernel (v4l2loopback.ko)

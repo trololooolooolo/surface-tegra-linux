@@ -1,0 +1,5 @@
+# Surface 2 side buttons. The power key (116) is left out on purpose: Android would turn the display
+# off and the panel stays black after a second enable. The sidecar's s2blank handles that key instead
+# (backlight off/on). Without this file Generic.kl applies and the power key puts Android to sleep.
+key 114   VOLUME_DOWN
+key 115   VOLUME_UP

@@ -1,0 +1,115 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+# s2blank: idle screen blanking for the Surface 2 by switching the BACKLIGHT off, nothing else.
+# The panel itself cannot be turned off and on again (it stays black after a second enable), so the
+# display pipeline keeps running and only the backlight goes dark.
+#
+#   s2blank [--idle SECONDS] [--busy-cmd CMD] [--power-key] [--log FILE]
+#
+# * after --idle seconds without input (touch, buttons) the backlight is switched off, unless CMD
+#   exits 0 ("busy", e.g. a video is playing); CMD is only run when the idle time has passed;
+# * while dark the touchscreen is grabbed, so the touch that wakes the screen does not reach the UI;
+# * any touch or button wakes; with --power-key the power button also blanks at once
+#   (use only where nothing else acts on that key);
+# * SIGUSR1 blanks now, SIGUSR2 wakes; on exit the backlight is switched back on.
+import argparse, fcntl, glob, os, select, signal, struct, subprocess, sys, time
+
+EV = struct.Struct('IIHHi')           # struct input_event on 32-bit ARM (16 bytes)
+EVIOCGRAB = 0x40044590
+EV_KEY, EV_ABS, KEY_POWER = 1, 3, 116
+BL = '/sys/class/backlight/backlight/bl_power'
+
+ap = argparse.ArgumentParser()
+ap.add_argument('--idle', type=int, default=300)
+ap.add_argument('--busy-cmd')
+ap.add_argument('--power-key', action='store_true')
+ap.add_argument('--log')
+a = ap.parse_args()
+
+def log(msg):
+    line = time.strftime('%H:%M:%S ') + msg
+    if a.log:
+        with open(a.log, 'a') as f: f.write(line + '\n')
+    else:
+        print(line, flush=True)
+
+def backlight(on):
+    with open(BL, 'w') as f: f.write('0' if on else '4')
+
+devs = {}                              # fd -> (path, name)
+def scan():
+    known = {p for p, _ in devs.values()}
+    for p in sorted(glob.glob('/dev/input/event*')):
+        if p in known: continue
+        try:
+            name = open('/sys/class/input/%s/device/name' % os.path.basename(p)).read().strip()
+            devs[os.open(p, os.O_RDONLY | os.O_NONBLOCK)] = (p, name)
+        except OSError: pass
+
+def is_touch(name):
+    return 'touch' in name.lower() or '03EB:843C' in name
+
+def grab(on):
+    for fd, (p, name) in devs.items():
+        if is_touch(name):
+            try: fcntl.ioctl(fd, EVIOCGRAB, 1 if on else 0)
+            except OSError: pass     # EBUSY: another program holds the device and re-emits it
+
+dark = False; want = None
+def blank(why):
+    global dark
+    if dark: return
+    grab(True); backlight(False); dark = True; log('blank (%s)' % why)
+def wake(why):
+    global dark, last
+    if not dark: return
+    backlight(True); dark = False; last = time.time(); log('wake (%s)' % why)
+    end = time.time() + 0.4          # swallow the rest of the waking touch, then give the screen back
+    while time.time() < end:
+        r, _, _ = select.select(list(devs), [], [], 0.1)
+        for fd in r:
+            try:
+                if os.read(fd, EV.size * 64): end = max(end, time.time() + 0.3)
+            except OSError: pass
+        if time.time() - last > 5: break
+    grab(False)
+
+def busy():
+    if not a.busy_cmd: return False
+    try: return subprocess.run(a.busy_cmd, shell=True, timeout=20, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    except Exception: return False
+
+def on_sig(n, _):
+    global want
+    want = {signal.SIGUSR1: 'blank', signal.SIGUSR2: 'wake'}.get(n, 'quit')
+for s in (signal.SIGUSR1, signal.SIGUSR2, signal.SIGTERM, signal.SIGINT): signal.signal(s, on_sig)
+
+scan(); last = time.time(); next_scan = last + 10; next_busy = 0
+log('start: idle %d s, %d input devices%s' % (a.idle, len(devs), ', power key blanks' if a.power_key else ''))
+try:
+    while want != 'quit':
+        try: r, _, _ = select.select(list(devs), [], [], 1.0)
+        except InterruptedError: r = []
+        now = time.time(); activity = False; power = False
+        for fd in r:
+            try: data = os.read(fd, EV.size * 64)
+            except BlockingIOError: continue
+            except OSError:
+                os.close(fd); devs.pop(fd, None); continue
+            for i in range(0, len(data) - EV.size + 1, EV.size):
+                _, _, typ, code, val = EV.unpack_from(data, i)
+                if typ in (EV_KEY, EV_ABS):
+                    activity = True
+                    if typ == EV_KEY and code == KEY_POWER and val == 1: power = True
+        if want in ('blank', 'wake'):
+            (blank if want == 'blank' else wake)('signal'); want = None
+        elif activity and dark: wake('input')
+        elif power and a.power_key: blank('power key')
+        elif activity: last = now
+        elif not dark and now - last >= a.idle and now >= next_busy:
+            if busy(): next_busy = now + 30          # ask again in half a minute
+            else: blank('idle %d s' % (now - last))
+        if now >= next_scan: scan(); next_scan = now + 10
+finally:
+    backlight(True); grab(False); log('exit')

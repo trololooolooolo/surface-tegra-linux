@@ -246,6 +246,7 @@ Control files in `/android/`:
 | `no-ssh` | the sidecar does not start `sshd` on port 2222 (no remote shell; untested) |
 | `no-bt` | no `hciattach`, no Bluetooth.apk overlay, no BT permission grants |
 | `no-camera` | no camera modules / v4l2loopback / s2cam |
+| `no-blank` | no idle blanking (see below); the power button then does nothing |
 | `camera-on` | offer the cameras on the llvmpipe variant too (on by default with `PROPS=*.grate`) |
 | `camera-test` | store raw test frames of both sensors in the log directory |
 | `no-tune` | skip `tune_android` |
@@ -277,7 +278,13 @@ Known problems / not done:
 - **Google apps close themselves:** GMS enforces the missing Play Protect certification
   (`UncertifiedDeviceActivity`). Registering the GSF android_id at https://www.google.com/android/uncertified
   did not change `uncertified_status=1` after several check-ins — unresolved (`research/google-play.md`).
-- **The screen cannot be turned off, no suspend:** the panel stays black after a second enable (any mode
+- **Idle blanking is backlight-only (added 2026-12-31):** `build/blank/s2blank` switches the backlight off after
+  5 minutes without touch or buttons (not while a video plays) and back on at the next touch, which is not
+  passed to the app; on Android the power button blanks at once (`BLANK_SEC` in `/android/config`), on Ubuntu
+  it is `surface2-blank.service` (`IDLE=` in `/etc/default/surface2-blank`). Checked over ssh, including a
+  wake-up by an event on the real touch device; not yet confirmed by eye or with the physical button. Only the
+  backlight is saved: the SoC keeps running.
+- **The panel itself cannot be turned off, no suspend:** the panel stays black after a second enable (any mode
   change, screen off/on), so the sidecar keeps the screen on and `tegra-drm` gets its parameters at insmod.
 - 1080p H.264 only through VLC's own decoder; the hardware decoder (tegra-vde) cannot do CABAC.
 - Camera VIDEO mode; preview colours confirmed in daylight on the front camera only.

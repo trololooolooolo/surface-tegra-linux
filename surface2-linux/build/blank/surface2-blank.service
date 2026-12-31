@@ -1,0 +1,13 @@
+[Unit]
+Description=Surface 2: switch the backlight off when idle (s2blank)
+After=display-manager.service
+
+[Service]
+Environment=IDLE=300
+EnvironmentFile=-/etc/default/surface2-blank
+ExecStart=/usr/local/sbin/s2blank --idle ${IDLE} --busy-cmd /usr/local/sbin/s2blank-busy
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical.target

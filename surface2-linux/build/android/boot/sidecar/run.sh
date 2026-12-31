@@ -212,6 +212,18 @@ android_bt() {
 	log "android_bt: giving up after $n attempts"
 }
 
+# Idle blanking: only the backlight goes off (the panel cannot be re-enabled, see boot/README.md). After
+# BLANK_SEC seconds (in /android/config, default 300) without touch or buttons, unless a window keeps the screen
+# on (video); a touch or button wakes, the power button blanks at once (overlay keylayout GPIO_Buttons.kl
+# hides that key from Android). /android/no-blank skips it. Log: blank.log.
+android_blank() {
+	[ -e $A/no-blank ] && { log "android_blank: /android/no-blank present, skipped"; return 0; }
+	local s; s=$(cfg BLANK_SEC 300); case "$s" in ''|*[!0-9]*) s=300;; esac
+	while [ ! -e /run/sidecar/booted ]; do sleep 5; done
+	log "android_blank: backlight off after $s s idle"
+	exec /android/sidecar/bin/s2blank --idle "$s" --power-key --busy-cmd /android/sidecar/bin/a-blank-busy --log "$LOGD/blank.log"
+}
+
 # ------------------------------------------------------------------ cameras
 # Rear OV5693 (CSI-A) and front AR0330 (CSI-B) on I2C3 feed the staging tegra-video VI/CSI (built in).
 # The sensor drivers are modules and Android has no module loader: insmod them here (I2C + camera
@@ -329,6 +341,7 @@ status &
 network &
 ( wait_android 120; android_bt ) &
 android_camera &
+android_blank &
 # sound: independent of Wi-Fi (audioserver opens the HAL ~7 s after Android's init starts); waits for
 # Android's init itself and touches neither /dev/kmsg nor the network. /android/no-audio skips it.
 android_audio &
