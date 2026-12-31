@@ -49,3 +49,7 @@ secrets*
 __pycache__/
 *.pyc
 .DS_Store
+
+# reviewed screenshots are the one exception to the image rules above
+!surface2-linux/screenshots/*.png
+!surface2-linux/screenshots/*.jpg

@@ -12,6 +12,14 @@ These are **personal tools and notes** — not a ready-made distribution. They d
 a specific setup (a VM driving a laptop that acts as the USB host for a tablet in APX
 mode), so treat the scripts as a starting point to adapt to your own network/hardware.
 
+## Screenshots
+
+| Ubuntu 26.04 + XFCE (1080p30 in VLC) | Android 13 next to Ubuntu |
+|---|---|
+| ![Ubuntu](surface2-linux/screenshots/ubuntu-vlc-1080p.jpg) | ![Android](surface2-linux/screenshots/android-app-drawer.png) |
+
+More, with notes on how they were taken: [surface2-linux/screenshots/](surface2-linux/screenshots/README.md).
+
 ## Android (Surface 2, experimental)
 
 `surface2-linux/build/android/` boots **native Android 13** (LineageOS 20, the Waydroid `waydroid_arm`

@@ -16,6 +16,10 @@ file are written in English directly (`public-docs/` in the working directory). 
 that only describe the owner's home or accounts (what the camera test photos show, nearby device types, the
 number of streaming profiles) were replaced by neutral wording.
 
+## Images
+The only images are the reviewed screenshots in `screenshots/` (sources: `public-docs/screenshots/`); the
+tools that made the VLC one are in `build/screenshots/`.
+
 ## Left out on purpose
 - Everything binary or generated: root filesystems, installer images, kernels, DTBs, modules (`*.ko`), `*.so`,
   `*.efi`, `*.apk`, `*.img`, initramfs `*.cpio`, ELF programs (`s2cam`, `dumbread`, the Bluetooth HAL), the

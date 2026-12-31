@@ -24,6 +24,10 @@ The Surface 2 and the Surface RT are **different silicon** and the boot chains d
 
 **Safety rule (hard):** the T114 payload may be sent ONLY to a device with PID `0955:7335`. Never to `0955:7130` (Surface RT). And vice versa — the tegra30 payload never to `7335`. The `boot-surface2.sh` script enforces this condition and refuses to start if it sees the wrong PID.
 
+## Screenshots
+
+See [screenshots/](screenshots/README.md) (Ubuntu and Android, taken 2026-12-31).
+
 ## Boot chain (confirmed)
 
 1. Surface 2 in RCM/APX mode: **Power + Volume-UP** (from a full OFF) → the host sees `0955:7335`.
