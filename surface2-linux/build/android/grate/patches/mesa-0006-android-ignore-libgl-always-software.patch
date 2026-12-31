@@ -1,3 +1,7 @@
+SPDX-License-Identifier: MIT
+Patch against Mesa (MIT-licensed): android ignore libgl always software.
+Apply with: git apply surface2-linux/build/android/grate/patches/mesa-0006-android-ignore-libgl-always-software.patch   (or patch -p1 < surface2-linux/build/android/grate/patches/mesa-0006-android-ignore-libgl-always-software.patch)
+
 --- a/src/egl/main/eglapi.c	2026-12-26 15:21:48.043312022 +0100
 +++ b/src/egl/main/eglapi.c	2026-12-26 15:21:48.060312209 +0100
 @@ -619,7 +619,7 @@

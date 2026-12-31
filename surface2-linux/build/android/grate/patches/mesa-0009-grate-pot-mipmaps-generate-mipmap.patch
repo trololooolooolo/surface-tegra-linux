@@ -1,3 +1,7 @@
+SPDX-License-Identifier: MIT
+Patch against Mesa (MIT-licensed): grate pot mipmaps generate mipmap.
+Apply with: git apply surface2-linux/build/android/grate/patches/mesa-0009-grate-pot-mipmaps-generate-mipmap.patch   (or patch -p1 < surface2-linux/build/android/grate/patches/mesa-0009-grate-pot-mipmaps-generate-mipmap.patch)
+
 grate: mipmaps for power-of-two textures, glGenerateMipmap, scaled and level blits on the CPU.
 Power-of-two textures with mipmaps use libgrate's layout (levels one after another, rows aligned to 16 bytes each) and are sampled with TEXTURE_DESC2.MAX_LOD and MINFILTER_LINEAR_BETWEEN; before, only the base level was ever sampled. Non-power-of-two textures stay base-level only: their DESC2 has no MAX_LOD field (it overlaps the height).
 pipe->generate_mipmap does a 2x2 box filter on the CPU; pipe->blit sends scaled blits and blits from/to levels other than 0 to the CPU path (the 2D copy addresses level 0 and does not scale) instead of copying the wrong rectangle.

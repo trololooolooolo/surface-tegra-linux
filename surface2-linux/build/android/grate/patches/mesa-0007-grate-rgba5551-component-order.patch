@@ -1,3 +1,7 @@
+SPDX-License-Identifier: MIT
+Patch against Mesa (MIT-licensed): grate rgba5551 component order.
+Apply with: git apply surface2-linux/build/android/grate/patches/mesa-0007-grate-rgba5551-component-order.patch   (or patch -p1 < surface2-linux/build/android/grate/patches/mesa-0007-grate-rgba5551-component-order.patch)
+
 grate: PIPE_FORMAT_A1B5G5R5_UNORM (R in bits 15..11, A in bit 0) is the hardware RGBA5551, not B5G5R5A1.
 Measured with eglt's texture matrix: every GL_RGBA/GL_UNSIGNED_SHORT_5_5_5_1 texture came out with scrambled channels; st now picks A1B5G5R5 (its second choice for GL_RGB5_A1).
 

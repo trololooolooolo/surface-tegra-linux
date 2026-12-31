@@ -1,3 +1,7 @@
+SPDX-License-Identifier: MIT
+Patch against Mesa (MIT-licensed): grate skip repeated pointer relocations.
+Apply with: git apply surface2-linux/build/android/grate/patches/mesa-0014-grate-skip-repeated-pointer-relocations.patch   (or patch -p1 < surface2-linux/build/android/grate/patches/mesa-0014-grate-skip-repeated-pointer-relocations.patch)
+
 --- a/src/gallium/drivers/grate/grate_state.c	2026-12-27 14:37:06.002627305 +0100
 +++ b/src/gallium/drivers/grate/grate_state.c	2026-12-27 14:37:06.007627364 +0100
 @@ -674,6 +674,12 @@

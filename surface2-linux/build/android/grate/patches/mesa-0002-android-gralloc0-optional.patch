@@ -1,3 +1,7 @@
+SPDX-License-Identifier: MIT
+Patch against Mesa (MIT-licensed): android gralloc0 optional.
+Apply with: git apply surface2-linux/build/android/grate/patches/mesa-0002-android-gralloc0-optional.patch   (or patch -p1 < surface2-linux/build/android/grate/patches/mesa-0002-android-gralloc0-optional.patch)
+
 diff -ruN a/src/egl/drivers/dri2/platform_android.c b/src/egl/drivers/dri2/platform_android.c
 --- a/src/egl/drivers/dri2/platform_android.c	2026-12-26 14:51:17.030627953 +0100
 +++ b/src/egl/drivers/dri2/platform_android.c	2026-12-26 14:51:17.031627966 +0100

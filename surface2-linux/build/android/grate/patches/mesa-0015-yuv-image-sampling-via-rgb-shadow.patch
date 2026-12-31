@@ -1,3 +1,7 @@
+SPDX-License-Identifier: MIT
+Patch against Mesa (MIT-licensed): yuv image sampling via rgb shadow.
+Apply with: git apply surface2-linux/build/android/grate/patches/mesa-0015-yuv-image-sampling-via-rgb-shadow.patch   (or patch -p1 < surface2-linux/build/android/grate/patches/mesa-0015-yuv-image-sampling-via-rgb-shadow.patch)
+
 grate/android: YUV EGLImages (camera preview in YV12, also I420/NV12) can be sampled; a YUV buffer that still cannot be imported gives a black image instead of a failed eglCreateImage.
 SurfaceFlinger's RenderEngine aborted ("Unable to generate SkImage. isTextureValid:0") on the first camera preview buffer (HAL YV12, 640x480, minigbm pitch 1024) and Android restarted: the driver could not sample YUV at all and the EGL found no usable plane layout.
 - EGL (platform_android.c):

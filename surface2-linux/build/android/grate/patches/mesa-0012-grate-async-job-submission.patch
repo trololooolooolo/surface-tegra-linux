@@ -1,3 +1,7 @@
+SPDX-License-Identifier: MIT
+Patch against Mesa (MIT-licensed): grate async job submission.
+Apply with: git apply surface2-linux/build/android/grate/patches/mesa-0012-grate-async-job-submission.patch   (or patch -p1 < surface2-linux/build/android/grate/patches/mesa-0012-grate-async-job-submission.patch)
+
 --- a/src/gallium/drivers/grate/drm/opentegra_lib.h	2026-12-23 22:51:25.817672564 +0100
 +++ b/src/gallium/drivers/grate/drm/opentegra_lib.h	2026-12-27 02:01:19.540688974 +0100
 @@ -150,6 +150,9 @@

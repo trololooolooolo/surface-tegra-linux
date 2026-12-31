@@ -1,3 +1,7 @@
+SPDX-License-Identifier: MIT
+Patch against Mesa (MIT-licensed): grate queue 2d ops ahead of draws.
+Apply with: git apply surface2-linux/build/android/grate/patches/mesa-0011-grate-queue-2d-ops-ahead-of-draws.patch   (or patch -p1 < surface2-linux/build/android/grate/patches/mesa-0011-grate-queue-2d-ops-ahead-of-draws.patch)
+
 --- a/src/gallium/drivers/grate/grate_context.c	2026-12-26 15:54:46.619293926 +0100
 +++ b/src/gallium/drivers/grate/grate_context.c	2026-12-27 02:00:54.563394699 +0100
 @@ -60,15 +60,37 @@

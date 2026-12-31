@@ -1,3 +1,7 @@
+SPDX-License-Identifier: MIT
+Patch against Mesa (MIT-licensed): grate evict cpu cache workaround.
+Apply with: git apply surface2-linux/build/android/grate/patches/mesa-0005-grate-evict-cpu-cache-workaround.patch   (or patch -p1 < surface2-linux/build/android/grate/patches/mesa-0005-grate-evict-cpu-cache-workaround.patch)
+
 grate: GRATE_EVICT_CPU_CACHE_MB=n (off by default) - push the CPU caches out by reading n MiB around CPU access.
 Workaround for tegra-drm cached_mmap=1 (Android boot): user mappings of GPU buffers are cached and DMA_BUF_IOCTL_SYNC is a no-op there.
 

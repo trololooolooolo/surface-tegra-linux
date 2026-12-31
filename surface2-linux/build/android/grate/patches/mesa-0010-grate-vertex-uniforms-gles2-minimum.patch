@@ -1,3 +1,7 @@
+SPDX-License-Identifier: MIT
+Patch against Mesa (MIT-licensed): grate vertex uniforms gles2 minimum.
+Apply with: git apply surface2-linux/build/android/grate/patches/mesa-0010-grate-vertex-uniforms-gles2-minimum.patch   (or patch -p1 < surface2-linux/build/android/grate/patches/mesa-0010-grate-vertex-uniforms-gles2-minimum.patch)
+
 --- a/src/gallium/drivers/grate/grate_screen.c	2026-12-27 00:34:31.877865788 +0100
 +++ b/src/gallium/drivers/grate/grate_screen.c	2026-12-27 00:34:31.903866110 +0100
 @@ -424,7 +424,11 @@

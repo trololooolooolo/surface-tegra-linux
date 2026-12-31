@@ -1,3 +1,7 @@
+SPDX-License-Identifier: MIT
+Patch against Mesa (MIT-licensed): android unique library names.
+Apply with: git apply surface2-linux/build/android/grate/patches/mesa-0001-android-unique-library-names.patch   (or patch -p1 < surface2-linux/build/android/grate/patches/mesa-0001-android-unique-library-names.patch)
+
 diff -ruN a/src/egl/meson.build b/src/egl/meson.build
 --- a/src/egl/meson.build	2026-12-26 14:51:16.982627358 +0100
 +++ b/src/egl/meson.build	2026-12-26 14:51:16.983627371 +0100

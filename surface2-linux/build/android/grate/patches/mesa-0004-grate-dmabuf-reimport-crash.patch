@@ -1,3 +1,7 @@
+SPDX-License-Identifier: MIT
+Patch against Mesa (MIT-licensed): grate dmabuf reimport crash.
+Apply with: git apply surface2-linux/build/android/grate/patches/mesa-0004-grate-dmabuf-reimport-crash.patch   (or patch -p1 < surface2-linux/build/android/grate/patches/mesa-0004-grate-dmabuf-reimport-crash.patch)
+
 grate drm: initialise bo_list/push_list of imported buffers (dma-buf, flink name).
 Left zeroed, the second import of the same dma-buf in one process crashed in list_del() inside lookup_bo().
 

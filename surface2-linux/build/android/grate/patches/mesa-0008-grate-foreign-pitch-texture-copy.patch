@@ -1,3 +1,7 @@
+SPDX-License-Identifier: MIT
+Patch against Mesa (MIT-licensed): grate foreign pitch texture copy.
+Apply with: git apply surface2-linux/build/android/grate/patches/mesa-0008-grate-foreign-pitch-texture-copy.patch   (or patch -p1 < surface2-linux/build/android/grate/patches/mesa-0008-grate-foreign-pitch-texture-copy.patch)
+
 grate: textures from imported buffers whose pitch is not the one the texture unit derives from the width are sampled through a copy.
 The texture unit has no pitch register: rows are width x bpp aligned to 16 bytes (power-of-two sizes) or 64 bytes. Android's gralloc (minigbm) pads rows to 256 bytes, e.g. 80x80 RGBA icons with a 512-byte stride (hwui hardware bitmaps) and 29x31 navigation bar icons with 256; sampled directly they come out as stripes of misplaced rows.
 Such resources (resource_from_handle) get a shadow resource with the hardware pitch; before a draw that samples one, the 2D unit copies the buffer into it when it may have changed (flush = frame boundary, CPU write, draw or clear into it - a global epoch). Render targets keep using the buffer itself (RT_PARAMS has a pitch). The 2D copy is split out of grate_blit as gr2d_copy.
